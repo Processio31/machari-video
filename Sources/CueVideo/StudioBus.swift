@@ -4,12 +4,13 @@ import UniformTypeIdentifiers
 import CueATEM
 
 final class StudioClip: Identifiable {
-    let id = UUID()
+    let id: UUID
     let url: URL
     let image: NSImage?
     let player: AVPlayer?
 
-    init?(_ url: URL) {
+    init?(_ url: URL, id: UUID = UUID()) {
+        self.id = id
         self.url = url
         if let still = NSImage(contentsOf: url), still.isValid {
             image = still
@@ -26,11 +27,16 @@ final class StudioClip: Identifiable {
 enum StudioInput: Identifiable {
     case camera(PTZCamera)
     case clip(StudioClip)
+    case scene(Composition)
+    var visible: Set<UUID> {
+        if case .scene(let scene) = self { return scene.visible }
+        return [id]
+    }
     var id: UUID {
-        switch self { case .camera(let c): return c.id; case .clip(let c): return c.id }
+        switch self { case .camera(let c): return c.id; case .clip(let c): return c.id; case .scene(let s): return s.id }
     }
     var name: String {
-        switch self { case .camera(let c): return c.name; case .clip(let c): return c.url.lastPathComponent }
+        switch self { case .camera(let c): return c.name; case .clip(let c): return c.url.lastPathComponent; case .scene(let s): return s.name }
     }
     var player: AVPlayer? {
         if case .clip(let c) = self { return c.player }
@@ -54,33 +60,124 @@ final class StudioBus: ObservableObject {
     @Published var muteVideo = false { didSet { mix() } }
     @Published var muteBed = false { didSet { mix() } }
 
+    func prepare(_ clip: StudioClip) {
+        guard let player = clip.player else { return }
+        let desk = AudioDesk.shared
+        let key = clip.id.uuidString
+        if !desk.tracks.contains(where: { $0.id == key }) {
+            desk.tracks.append(Strip(id: key, name: clip.url.lastPathComponent, kind: "clip"))
+        }
+        desk.prepare(player, id: key)
+    }
+
     private func mix() {
+        if self === StudioBus.shared { return }
         let volume = muted ? 0 : master
         live?.player?.volume = muteVideo ? 0 : video * volume
         music.volume = muteBed ? 0 : bed * volume
     }
 
+    @Published var fx = TakeSettings()
+    @Published var run: TransitionRun?
+    @Published var rehearsal: TransitionRun?
+    @Published var manualPosition = 0.0
+
     func take(fade: Bool, black: Bool = false) {
-        guard !fading, black || (preview != nil && preview?.id != live?.id) else { return }
-        let previous = live
-        previous?.player?.pause()
-        previous?.player?.isMuted = true
-        fading = fade
-        live = black ? nil : preview
-        if !black || previous != nil { preview = previous }
+        var settings = fx
+        if black { settings.style = .black } else if !fade { settings.style = .cut }
+        begin(settings)
+    }
+
+    func begin(_ settings: TakeSettings, test: Bool = false, manual: Bool = false) {
+        guard !fading, rehearsal == nil else { return }
+        let black = settings.style == .black
+        let edited: Bool
+        if case .scene(let a) = preview, case .scene(let b) = live { edited = a != b }
+        else { edited = false }
+        guard black || (preview != nil && (preview?.id != live?.id || edited)) else { return }
+        if settings.style == .stinger {
+            guard let url = settings.sting, AVURLAsset(url: url).isPlayable else {
+                error = "Sélectionne une vidéo Stinger lisible."
+                return
+            }
+        }
+        let transition = TransitionRun(from: live, to: black ? nil : preview, effect: settings, manual: manual)
+        if test {
+            rehearsal = transition
+            transition.play { [weak self] in self?.rehearsal = nil }
+            return
+        }
+        fading = settings.style != .cut
+        if fading { run = transition }
+        if manual { return }
+        activate(transition)
+        if fading {
+            transition.play { [weak self] in self?.finish(transition) }
+        } else { finish(transition) }
+    }
+
+    func scrub(_ position: Double) {
+        guard rehearsal == nil else { return }
+        if run == nil && position > 0 { begin(fx, manual: true) }
+        guard let run, run.manual else { return }
+        manualPosition = position
+        run.amount = position
+        if position >= 1 { activate(run); finish(run) }
+        else if position <= 0 { self.run = nil; fading = false }
+    }
+
+    private func activate(_ t: TransitionRun) {
+        if case .scene(var scene) = t.to {
+            for i in scene.layers.indices { scene.layers[i].start = Date() }
+            live = .scene(scene)
+        } else { live = t.to }
+        if t.from != nil || t.to != nil { preview = t.from }
         mix()
-        live?.player?.isMuted = false
-        live?.player?.play()
-        if fade {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) {
-                self.fading = false
+        syncPlayers()
+    }
+
+    func updateLiveText(_ scene: Composition) {
+        guard !fading, case .scene(var current) = live, current.id == scene.id else { return }
+        for i in current.layers.indices where [.text,.lower].contains(current.layers[i].kind) {
+            guard var replacement = scene.layers.first(where: { $0.id == current.layers[i].id }),
+                  replacement.kind == current.layers[i].kind else { continue }
+            replacement.start = current.layers[i].start
+            current.layers[i] = replacement
+        }
+        live = .scene(current)
+    }
+
+    private var playing = Set<UUID>()
+    func syncPlayers() {
+        guard self === StudioBus.shared else { return }
+        var active = live?.visible ?? []
+        for g in Artwork.shared.onAir.compactMap({ $0 }) where g.kind == .media {
+            if let id = g.source { active.insert(id) }
+        }
+        let audio = AudioDesk.shared
+        audio.active = active
+        if let run, !run.manual { active.formUnion(run.from?.visible ?? []) }
+        for clip in clips {
+            guard let player = clip.player else { continue }
+            if active.contains(clip.id) && !playing.contains(clip.id) {
+                audio.ensureOutput()
+                player.isMuted = false
+                player.play()
+            } else if !active.contains(clip.id) && playing.contains(clip.id) {
+                player.pause()
+                player.isMuted = true
+                player.seek(to: .zero)
+                audio.lane(clip.id.uuidString).queue.clear()
             }
         }
-        if let player = previous?.player {
-            DispatchQueue.main.asyncAfter(deadline: .now() + (fade ? 0.5 : 0)) {
-                if player !== self.live?.player { player.seek(to: .zero) }
-            }
-        }
+        playing = active
+    }
+
+    private func finish(_ t: TransitionRun) {
+        run = nil
+        fading = false
+        manualPosition = 0
+        syncPlayers()
     }
 
     func load(audio: Bool) {
@@ -93,9 +190,12 @@ final class StudioBus: ObservableObject {
                 guard AVURLAsset(url: url).isPlayable else { error = url.lastPathComponent; continue }
                 music.pause()
                 music.replaceCurrentItem(with: AVPlayerItem(url: url))
+                AudioDesk.shared.prepare(music, id: "music")
+                AudioDesk.shared.ensureOutput()
                 musicName = url.lastPathComponent
                 mix()
             } else if let clip = StudioClip(url) {
+                prepare(clip)
                 clips.append(clip)
                 if preview == nil { preview = .clip(clip) }
             } else { error = url.lastPathComponent }
@@ -106,6 +206,7 @@ final class StudioBus: ObservableObject {
 // One AVPlayer per clip keeps the control monitor and the projector synchronized.
 struct ClipLayer: NSViewRepresentable {
     let player: AVPlayer
+    var stretch = false
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
         view.wantsLayer = true
@@ -114,20 +215,36 @@ struct ClipLayer: NSViewRepresentable {
     }
     func updateNSView(_ view: NSView, context: Context) {
         (view.layer as? AVPlayerLayer)?.player = player
+        (view.layer as? AVPlayerLayer)?.videoGravity = stretch ? .resize : .resizeAspect
     }
 }
 
 struct CleanCamera: View {
     let picture: CameraPicture
+    var graphic: Graphic?
+    @StateObject private var filter = FrameKey()
     @State private var frame: CGImage?
     @State private var active: CameraPicture?
     var body: some View {
-        Color.black.overlay {
-            if let frame { Image(decorative: frame, scale: 1).resizable().scaledToFit() }
+        Group {
+            if case .rtsp(let url, let camera) = picture, graphic == nil || graphic?.key == .off {
+                RTSPVideo(feed: RTSPFeedHub.shared.feed(url,camera: camera),studio: true, stretch: graphic?.aspect == false)
+            } else { converted }
         }
         .onAppear { active = picture; picture.retain() }
         .onDisappear { active?.release(); active = nil }
-        .onReceive(picture.frames) { frame = $0 }
+    }
+    private var converted: some View {
+        Color.clear.overlay {
+            if let frame = graphic?.key == nil || graphic?.key == .off ? frame : filter.output {
+                if graphic?.aspect == false { Image(decorative: frame, scale: 1).resizable() }
+                else { Image(decorative: frame, scale: 1).resizable().scaledToFit() }
+            }
+        }
+        .onReceive(picture.frames) { image in
+            if let graphic, graphic.key != .off { filter.apply(image, graphic, movie: true) }
+            else { frame = image }
+        }
     }
 }
 
@@ -149,6 +266,7 @@ struct StudioPicture: View {
             case .clip(let clip):
                 if let image = clip.image { Image(nsImage: image).resizable().scaledToFit() }
                 else if let player = clip.player { ClipLayer(player: player) }
+            case .scene(let scene): ScenePicture(scene: scene)
             case nil: EmptyView()
             }
         }.clipped()
@@ -159,11 +277,9 @@ struct ProgramPicture: View {
     @ObservedObject var bus = StudioBus.shared
     var body: some View {
         ZStack {
-            StudioPicture(source: bus.live).id(bus.live?.id)
-                .transition(.opacity)
-        }
-        .animation(bus.fading ? .linear(duration: 0.5) : nil, value: bus.live?.id)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black)
+            if let run = bus.run { TransitionPicture(run: run) }
+            else { StudioPicture(source: bus.live) }
+            OnAirGraphics()
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
     }
 }

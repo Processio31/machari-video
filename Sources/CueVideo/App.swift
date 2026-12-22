@@ -65,6 +65,13 @@ final class Booth: ObservableObject {
         if e.modifierFlags.contains(.command) { return false }
         if macStudio {
             guard down, !e.isARepeat, e.modifierFlags.intersection([.control, .option, .shift]).isEmpty else { return false }
+            let studio = StudioBus.shared
+            if let key = e.charactersIgnoringModifiers?.lowercased(), let style = studio.fx.favorites[key] {
+                var preset = studio.fx
+                preset.style = style
+                studio.begin(preset)
+                return true
+            }
             guard e.keyCode == 49 || e.keyCode == 36 else { return false }
             StudioBus.shared.take(fade: e.keyCode == 36)
             return true
@@ -130,6 +137,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if (n.object as? NSWindow)?.title == Booth.mainWindowTitle { booth.releaseArrows() }
         }
         let env = ProcessInfo.processInfo.environment
+        #if DEBUG
+        if env["CUEVIDEO_STUDIO_CHECK"] == "1" { StudioChecks.run(); return }
+        #endif
         // Self-tests name their own switcher; otherwise the config file says where it is.
         if let host = env["CUEVIDEO_HOST"], !host.isEmpty { booth.atem.connect(host, port: env["CUEVIDEO_PORT"].flatMap(UInt16.init) ?? 9910) }
         if let fake = env["CUEVIDEO_FAKECAMS"] {
@@ -142,6 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             booth.ptz.cameras = cams
         }
         booth.store.attach(booth)
+        ProjectStore.shared.start()
+        #if DEBUG
+        if let file = env["CUEVIDEO_STUDIO_FIXTURE"] { StudioChecks.preview(file) }
+        #endif
         AutoTracker.shared.attach()
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
@@ -164,6 +178,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// move Claude started), then waits a moment for the stops to reach the cameras. A Canon
     /// camera keeps turning at the last speed it was given until it's told to stop.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        ProjectStore.shared.save()
+        AudioDesk.shared.stopInputs()
         AutoTracker.shared.stopAll()
         Booth.shared.ptz.stopAllManual()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { sender.reply(toApplicationShouldTerminate: true) }
@@ -188,7 +204,7 @@ struct CueVideoApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
         Window("Machari • Sortie programme", id: "program") {
-            ProgramPicture().booth().background(Color.black).ignoresSafeArea()
+            ProgramWindow().booth().background(Color.black).ignoresSafeArea()
         }.defaultSize(width: 960, height: 540)
         .windowStyle(.hiddenTitleBar)
     }

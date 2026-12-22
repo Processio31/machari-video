@@ -282,10 +282,14 @@ private struct StreamOffline: View {
 /// decoder's IOSurface: no copies and no conversion on the processor.
 struct RTSPVideo: NSViewRepresentable {
     let feed: RTSPFeed
+    var studio = false
+    var stretch = false
 
     final class LayerView: NSView {
         var feed: RTSPFeed
         private var shown: UInt64 = 0
+        var studio = false
+        private var next = 0.0
         /// The picture on screen, held so the decoder doesn't reuse its memory while shown.
         private var holding: CVPixelBuffer?
         private var link: CADisplayLink?
@@ -309,7 +313,14 @@ struct RTSPVideo: NSViewRepresentable {
         }
 
         @objc private func step() {
+            if studio {
+                let t = CACurrentMediaTime()
+                guard t >= next else { return }
+                let interval = 1 / Double(VideoProfile.shared.fps)
+                next = max(t - interval * 0.5, next) + interval
+            }
             guard let (pb, n) = feed.latest(after: shown) else { return }
+            if studio { VideoProfile.shared.mark(self, skipped: shown > 0 && n > shown ? Int(n-shown-1) : 0) }
             shown = n
             holding = pb
             CATransaction.begin()
@@ -322,7 +333,11 @@ struct RTSPVideo: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> LayerView { LayerView(feed: feed) }
-    func updateNSView(_ v: LayerView, context: Context) { v.feed = feed }
+    func updateNSView(_ v: LayerView, context: Context) {
+        v.feed = feed
+        v.studio = studio
+        v.layer?.contentsGravity = stretch ? .resize : .resizeAspect
+    }
 }
 
 extension CGImage {

@@ -3,12 +3,14 @@ import AVFoundation
 import CueATEM
 
 struct MacStudio: View {
+    @ObservedObject var art = Artwork.shared
     @ObservedObject var bus = StudioBus.shared
     @EnvironmentObject var booth: Booth
     @EnvironmentObject var ptz: PTZController
     @Environment(\.openWindow) private var openWindow
-    private let orange = Color(red: 1, green: 0.59, blue: 0.14)
-    private let green = Color(red: 0.24, green: 0.84, blue: 0.47)
+    private let previewColor = Color(red: 0.24, green: 0.84, blue: 0.47)
+    private let liveColor = Color(red: 1, green: 0.27, blue: 0.34)
+    @State private var wide = false
     @State private var filter = 0
 
     var body: some View {
@@ -20,22 +22,22 @@ struct MacStudio: View {
                     monitor(true)
                 }
                 .frame(height: min(geo.size.height * 0.56, (geo.size.width - 180) * 9 / 32 + 30))
-                HStack(alignment: .top, spacing: 10) {
-                    library
-                    mixer.frame(width: 276)
+                HSplitView {
+                    if !wide { StudioDock(library: AnyView(library)).frame(minWidth: 580) }
+                    mixer.frame(minWidth: 340, idealWidth: 370)
                 }
             }.padding(12)
         }
         .background(Color(red: 0.045, green: 0.06, blue: 0.085))
         .foregroundStyle(.white)
-        .alert("Fichier illisible", isPresented: Binding(get: { bus.error != nil }, set: { _ in bus.error = nil })) {
+        .alert("Machari Broadcast", isPresented: Binding(get: { bus.error != nil }, set: { _ in bus.error = nil })) {
             Button("OK") { bus.error = nil }
         } message: { Text(bus.error ?? "") }
     }
 
     private func monitor(_ live: Bool) -> some View {
         let input = live ? bus.live : bus.preview
-        let color = live ? green : orange
+        let color = live ? liveColor : previewColor
         return VStack(spacing: 0) {
             HStack {
                 Image(systemName: live ? "record.circle" : "rectangle.on.rectangle")
@@ -45,8 +47,8 @@ struct MacStudio: View {
             }.font(.sans(12, .bold)).foregroundStyle(.black)
                 .padding(.horizontal, 10).frame(height: 28).background(color)
             ZStack {
-                if live { ProgramPicture() } else { StudioPicture(source: input) }
-                if input == nil {
+                if live { ProgramPicture() } else if let test = bus.rehearsal { TransitionPicture(run: test) } else { StudioPicture(source: input) }
+                if input == nil && bus.run == nil && bus.rehearsal == nil && (!live || art.onAir.allSatisfy { $0 == nil }) {
                     Label(live ? "Sortie au noir" : "Sélectionner une caméra ou un média",
                           systemImage: live ? "display" : "square.grid.2x2")
                         .foregroundStyle(.secondary).font(.sans(14, .medium))
@@ -58,15 +60,12 @@ struct MacStudio: View {
 
     private var transitions: some View {
         VStack(spacing: 8) {
-            action("CUT", "Espace") { bus.take(fade: false) }
-            action("Fondu", "0,5 s · Entrée") { bus.take(fade: true) }
-            Button("Noir") { bus.take(fade: true, black: true) }
-                .buttonStyle(.bordered).controlSize(.large)
+            TransitionControls()
             Divider()
             Button { openWindow(id: "program") } label: {
                 Label("Sortie", systemImage: "display.2").frame(width: 96, height: 28)
             }.help("Déplacer la fenêtre programme sur le second écran et passer en plein écran.")
-            if case .camera(let c) = bus.preview, c.id != bus.live?.id {
+            if case .camera(let c) = bus.preview, !(bus.live?.visible.contains(c.id) ?? false) && !art.onAir.contains(where: { $0?.source == c.id }) && !bus.fading {
                 HStack {
                     Joystick { x, y in ptz.drive(x: x, y: y, camera: c.id) }
                         onEnd: { ptz.stopDrive(camera: c.id) }.frame(width: 74, height: 74)
@@ -74,15 +73,6 @@ struct MacStudio: View {
                 }.id(c.id).onDisappear { ptz.stopDrive(camera: c.id); ptz.zoom(0, camera: c.id) }
             }
         }.frame(width: 120)
-    }
-
-    private func action(_ title: String, _ detail: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            VStack(spacing: 2) {
-                Text(title).font(.sans(16, .bold))
-                Text(detail).font(.sans(11)).foregroundStyle(.secondary)
-            }.frame(width: 116, height: 50).background(T.surfaceRaised, in: RoundedRectangle(cornerRadius: 5))
-        }.buttonStyle(PressStyle()).disabled(bus.preview == nil || bus.fading)
     }
 
     private var library: some View {
@@ -116,10 +106,10 @@ struct MacStudio: View {
     }
 
     private func tile(_ source: StudioInput) -> some View {
-        let live = bus.live?.id == source.id
-        let next = bus.preview?.id == source.id
-        let color = live ? green : (next ? orange : T.surfaceRaised)
-        return Button { bus.preview = source } label: {
+        let live = bus.live?.visible.contains(source.id) == true || Artwork.shared.onAir.contains { $0?.source == source.id }
+        let next = bus.preview?.visible.contains(source.id) == true
+        let color = live ? liveColor : (next ? previewColor : T.surfaceRaised)
+        return Button { if bus.run?.manual != true { bus.preview = source } } label: {
             VStack(spacing: 0) {
                 HStack(spacing: 5) {
                     if live || next { Image(systemName: live ? "record.circle" : "eye") }
@@ -134,9 +124,10 @@ struct MacStudio: View {
         .contextMenu {
             if case .clip(let clip) = source {
                 Button("Retirer de la régie") {
-                    if next { bus.preview = nil }
+                    if bus.preview?.id == source.id { bus.preview = nil }
+                    AudioDesk.shared.tracks.removeAll { $0.id == clip.id.uuidString }
                     bus.clips.removeAll { $0.id == clip.id }
-                }.disabled(live || bus.fading)
+                }.disabled(live || bus.fading || Artwork.shared.scenes.contains { $0.layers.contains { $0.source == source.id } })
             }
         }
     }
@@ -144,13 +135,9 @@ struct MacStudio: View {
     private var mixer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Label("Mixeur audio · Mac", systemImage: "slider.vertical.3").font(.sans(14, .bold))
-                channel("Master", $bus.master, $bus.muted)
-                Divider()
-                channel("Vidéo en direct", $bus.video, $bus.muteVideo)
-                transport(bus.live?.player)
-                Divider()
-                channel("Musique", $bus.bed, $bus.muteBed)
+                StudioVitals()
+                MixerRack(expanded: $wide)
+                if let player = bus.live?.player { HStack { Text("Vidéo"); transport(player) } }
                 Button(bus.musicName.isEmpty ? "Charger un fichier audio…" : bus.musicName) {
                     bus.load(audio: true)
                 }.lineLimit(1).truncationMode(.middle)
@@ -159,22 +146,10 @@ struct MacStudio: View {
         }.background(T.surface)
     }
 
-    private func channel(_ name: String, _ level: Binding<Float>, _ mute: Binding<Bool>) -> some View {
-        HStack {
-            Button { mute.wrappedValue.toggle() } label: {
-                Image(systemName: mute.wrappedValue ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .foregroundStyle(mute.wrappedValue ? Color.red : green)
-            }.help("Couper ou rétablir le son")
-            Text(name).font(.sans(12, .medium))
-            Slider(value: level, in: 0...1).tint(green).accessibilityLabel(name)
-            Text("\(Int(level.wrappedValue * 100)) %").font(.sans(11)).monospacedDigit().frame(width: 40)
-        }
-    }
-
     private func transport(_ player: AVPlayer?) -> some View {
         HStack {
             Button { player?.seek(to: .zero) } label: { Image(systemName: "backward.end.fill") }.help("Revenir au début")
-            Button { player?.play() } label: { Image(systemName: "play.fill") }.help("Lecture")
+            Button { AudioDesk.shared.ensureOutput(); player?.play() } label: { Image(systemName: "play.fill") }.help("Lecture")
             Button { player?.pause() } label: { Image(systemName: "pause.fill") }.help("Pause")
         }.disabled(player == nil)
     }

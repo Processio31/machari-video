@@ -3,10 +3,37 @@
 ## Régie Mac · macOS 14 et versions ultérieures
 
 1. Dans **Studio → Mac**, clique sur **Configurer les PTZ** pour définir les caméras et leur vidéo (RTSP, NDI ou Canon). Une adresse de contrôle PTZ seule ne fournit pas nécessairement d'image. Vérifie le flux principal et le sous-flux RTSP.
-2. **Importer** ajoute des images et vidéos à la session. Un clic sur une vignette prépare la source à gauche. **Espace** coupe vers cette source, **Entrée** lance un fondu de 0,5 s. Le bouton **Noir** laisse la musique indépendante.
+2. **Importer** ajoute les images et vidéos. Un clic prépare la source à gauche (vert). **Espace** coupe vers cette source, **Entrée** lance la transition sélectionnée. Le programme à droite est rouge. **Noir** garde la musique et les incrustations indépendantes.
 3. **Sortie** ouvre la fenêtre programme sans commandes. Utilise un bureau macOS étendu, déplace cette fenêtre vers le projecteur et passe-la en plein écran avec le bouton vert. La fermeture de cette fenêtre ne coupe pas le son.
-4. Le mixeur contrôle le son des vidéos en direct et une piste musicale locale sur la sortie audio macOS. Il ne capture ni microphones ni audio réseau des caméras. Les médias doivent être rechargés après redémarrage.
-5. Le sélecteur **ATEM** donne accès à la régie matérielle existante. Il ne transfère pas la sortie Mac au mélangeur et ne coupe pas le programme Mac. Pour récupérer ce programme sur le mélangeur, raccorder une sortie vidéo du Mac à une entrée du mélangeur.
+4. Le sélecteur **ATEM** donne accès à la régie matérielle existante. Il ne transfère pas la sortie Mac au mélangeur et ne coupe pas le programme Mac. Pour récupérer ce programme sur le mélangeur, raccorder une sortie vidéo du Mac à une entrée du mélangeur.
+
+### Préparer une diffusion
+
+- **Transition** règle la durée de 0,1 à 10 s et la courbe. Pour accélérer un effet, réduis sa durée. Les touches de départ sont 1 (fondu), 2 (balayage) et 3 (poussée). On peut affecter une lettre ou un chiffre à un effet. Le bouton de test n'agit que sur la prévisualisation. La T-Bar se valide à droite et s'annule à gauche. Cut et Stinger sont automatiques. Utiliser un Stinger vidéo local compatible AVFoundation, sans son. Le point de coupe est relatif à la progression de l'effet.
+- **Scènes → Nouvelle scène** propose neuf dispositions. Choisis chaque plan dans la liste puis sa source à droite. Glisse le calque ou sa poignée cyan. La liste est ordonnée du premier plan vers le fond. Le cadre pointillé réserve 5 % de marge. Les tailles et positions sont des fractions du canevas 16:9. Enregistrer prépare la scène en vert. **Textes en direct** met à jour immédiatement les textes existants de la scène en cours.
+- **Détourage** fonctionne dans un calque source. Utilise la transparence d'un PNG, une clé couleur ou un seuil de luminance. Vision recherche un sujet sur une image fixe et les personnes dans les images vidéo. Si Vision ne peut pas produire de masque, l'image originale reste visible. Vérifie le résultat avant de diffuser. Les pages HTML locales doivent être autonomes. Les pages distantes utilisent HTTPS.
+- **Habillages** permet de dupliquer un modèle par intervenant et de changer son texte, son logo, ses couleurs et son animation. **Affecter** prépare le canal choisi. **Diffuser** l'affiche immédiatement. Clique sur O1 à O4 pour afficher ou retirer chaque incrustation. Un clic droit ouvre les réglages du canal. Le canal 4 recouvre les trois autres. Une durée de 0 maintient le bandeau jusqu'au retrait.
+
+### Audio
+
+- **Mixeur → +** ajoute une entrée audio macOS, une caméra ou une URL. Dans **Réglages** de la piste, sélectionne le canal et clique sur **Connecter**. Le système peut demander la permission d'utiliser un microphone. Pour deux micros XLR sur une interface, crée deux pistes mono avec les canaux 1 et 2. La stéréo lit le canal choisi et le suivant. Les nouvelles entrées micro sont muettes par défaut. Utilise d'abord un casque pour éviter le Larsen.
+- Pour les caméras, le son utilise une connexion audio séparée. FFmpeg doit être installé dans /opt/homebrew/bin ou /usr/local/bin. Utiliser un flux direct RTSP ou HTTP(S) avec audio décodable, sans identifiants ni paramètres d'URL. Ne retire pas l'authentification d'une caméra pour ce logiciel. Les flux NDI et l'aperçu Canon ne fournissent pas de piste audio native au mixeur. Une caméra peut être associée à une autre URL audio via ses réglages de piste.
+- **M** coupe la piste, **S** isole les pistes sélectionnées sur le programme, **♫** les envoie au casque indépendamment de M et S. Choisis une sortie casque distincte de la sortie principale. AFV ouvre le son des caméras visibles au programme ou en incrustation. Les micros restent indépendants. Pendant un fondu automatique le routage audio change au début, à la T-Bar il change à la validation.
+- Les crêtes en dBFS sont mesurées après traitement de piste, avant Mute et Solo. Cliquer sur CLIP réarme le témoin. Le délai s'applique en millisecondes à 48 kHz. Un gate à −80 dB et un seuil de compression à 0 désactivent ces traitements. Le limiteur reste actif. Les pistes audio des vidéos suivent la lecture. La musique possède son propre transport.
+- Les commandes de lecture et les niveaux s'appliquent au Mac. Le mixeur matériel de l'ATEM reste indépendant.
+
+### Sauvegarde et formats
+
+Le menu dossier exporte la configuration JSON et restaure un projet quand le programme est au noir. L'import remplace les caméras, les sources et les réglages de la régie Mac. Les médias, logos et fichiers HTML sont référencés par chemin et doivent rester accessibles. Les identifiants de caméra restent dans le trousseau du Mac. La sauvegarde automatique studio-v1.json est conservée à côté de config.json. Les entrées réseau et micro doivent être reconnectées après chargement. Aucune scène ne passe automatiquement à l'antenne.
+
+Le profil règle le canevas de la fenêtre programme (720p, 1080p ou 2160p) et la cadence cible des vues RTSP directes sans détourage (25, 30, 50 ou 60 i/s). La résolution et la fréquence du signal HDMI dépendent des réglages d'écran macOS. Le logiciel n'effectue pas de conversion matérielle de norme. Les images RTSP soumises au détourage empruntent la voie d'analyse, à environ 15 i/s au maximum. Le compteur RTSP indique les images affichées et sautées par la vue la plus active sur le dernier intervalle. Le CPU est exprimé par cœur, le GPU à l'échelle du système si macOS fournit cette mesure. Un tiret indique une mesure indisponible.
+
+### Vérification locale
+
+- `swift test` nécessite XCTest. Sur un Mac équipé uniquement des Command Line Tools, utiliser également les contrôles ci-dessous.
+- `swiftc -O Sources/CueVideo/MixDSP.swift Tools/check-mix.swift -o /tmp/mbmix && /tmp/mbmix` vérifie les traitements audio sur des échantillons déterministes.
+- `swift build && CUEVIDEO_STUDIO_CHECK=1 .build/debug/CueVideo` lance les contrôles intégrés sans charger les appareils de production. Ajouter `CUEVIDEO_STING=/chemin/clip.mp4` pour le Stinger. Un fichier audio de test à faible niveau peut être servi en local avec `CUEVIDEO_AUDIO_LOCAL=http://127.0.0.1:19428/tone.wav`.
+- `swiftc Sources/CueVideo/MixDSP.swift Sources/CueVideo/MixIO.swift Tools/check-media.swift -o /tmp/mbmedia` puis `/tmp/mbmedia /chemin/test.wav` vérifie la capture PCM du lecteur avec un signal de crête comprise entre 0,001 et 0,5.
 
 ## Architecture
 

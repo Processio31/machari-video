@@ -29,6 +29,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key><string>Machari Broadcast utilise les entrées audio que vous connectez au mixeur.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Machari Broadcast controls your ATEM switcher and PTZ cameras and shows NDI and RTSP video from your cameras and network.</string>
   <key>NSBonjourServices</key><array><string>_ndi._tcp</string><string>_blackmagic._tcp</string><string>_http._tcp</string></array>
 </dict>
