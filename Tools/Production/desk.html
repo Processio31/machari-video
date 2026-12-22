@@ -1,0 +1,222 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Machari · Régie</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#10141a;color:#ecf0f7;font:14px system-ui}header,section,form{padding:14px;background:#1a222e;border:1px solid #303947;border-radius:10px}header{position:sticky;top:0;z-index:3;border-radius:0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}strong{color:#61e5d0;letter-spacing:2px}main{display:flex;flex-wrap:wrap;gap:12px;padding:12px;align-items:start}section{width:390px;max-width:100%;min-width:270px;resize:both;overflow:auto;min-height:110px}h2{font-size:13px;letter-spacing:1px;text-transform:uppercase;margin:0 0 12px;color:#bfd0e4}button,input,select{margin:3px;padding:8px;color:inherit;background:#28374b;border:1px solid #41536a;border-radius:6px;max-width:98%}button{cursor:pointer}button:hover{border-color:#74d7ce}button:active,.on{background:#176354}.red{background:#b9334a}.green{background:#136446}img{width:100%;display:block;aspect-ratio:16/9;background:#080b10}small{color:#b4c6dc;display:block;margin:6px 0}label{display:inline-block}article{padding:8px 0;border-top:1px solid #364251}meter{width:100%}#warn{color:#ffb85b}form{max-width:390px;margin:12vh auto}form input{width:96%}p{overflow-wrap:anywhere;white-space:pre-wrap}input[type=range]{width:152px;vertical-align:middle;accent-color:#45dfc9}summary{cursor:pointer}#talk{touch-action:none;user-select:none}label input:checked{accent-color:#55ebc6}
+</style>
+<header><strong>MACHARI</strong><span id="eventName">Régie collaborative</span><span id="status"></span><span id="warn" role="alert"></span></header>
+<form id="login"><h2>Rejoindre une production</h2><input id="operator" required maxlength="40" placeholder="Nom · poste"><input id="code" required type="password" placeholder="Invitation temporaire"><button class="green">Connexion</button></form>
+<main id="desk"></main>
+<script>
+'use strict'
+const $=id=>document.getElementById(id), delay=ms=>new Promise(r=>setTimeout(r,ms))
+let token=sessionStorage.token||'', snap={},s={},ms=0,signature='',updates=[],prefix='',audio,voice=false,listen=false,mic,serial,playing={},timer
+$('code').value=location.hash.slice(1);history.replaceState(null,'','/')
+function error(e){$('warn').textContent=e.message||String(e);clearTimeout(timer);timer=setTimeout(()=>$('warn').textContent='',7000)}
+async function api(url,data={}){
+ const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),6000)
+ try{
+ const r=await fetch('/'+url,{method:'POST',headers:{Authorization:token,'Content-Type':'application/json'},body:JSON.stringify(data),signal:controller.signal})
+ const result=await r.json()
+ if(!r.ok){if(r.status===403&&url==='sync'){sessionStorage.removeItem('token');location.reload()}throw Error(result.error)}
+ return result
+ }finally{clearTimeout(timeout)}
+}
+function cmd(op,params={}){return api('cmd',{op,...params}).catch(error)}
+$('login').onsubmit=async e=>{e.preventDefault();try{
+ token=sessionStorage.token=(await api('join',{name:$('operator').value,code:$('code').value})).token
+ sessionStorage.operatorName=$('operator').value;$('code').value='';run()
+}catch(e){error(e)}}
+function el(p,tag,text='',cls=''){let e=document.createElement(tag);e.className=cls;e.textContent=text;p.append(e);return e}
+function btn(p,t,f,c=''){let b=el(p,'button',t,c);b.onclick=f;return b}
+function field(p,type,value){const e=el(p,'input');e.type=type;e.value=value;return e}
+function select(p,list){const e=el(p,'select');list.forEach(([v,t])=>e.add(new Option(t,v)));return e}
+const can=k=>snap.caps.includes(k)
+let panels=[]
+function order(){localStorage[prefix+'order']=JSON.stringify([...$('desk').children].map(p=>p.dataset.key))}
+function panel(title){
+ let p=el($('desk'),'section');panels.push(p);p.dataset.key=title
+ let h=el(p,'h2',title+'  ')
+ btn(h,'‹',()=>{if(p.previousElementSibling)p.previousElementSibling.before(p);order()})
+ btn(h,'›',()=>{if(p.nextElementSibling)p.nextElementSibling.after(p);order()})
+ let k=prefix+title
+ if(localStorage[k])Object.assign(p.style,JSON.parse(localStorage[k]))
+ new ResizeObserver(()=>{if(p.isConnected&&p.style.width)localStorage[k]=JSON.stringify({width:p.style.width,height:p.style.height})}).observe(p)
+ return p
+}
+function monitor(key,title,cls){
+ let p=panel(title),image=el(p,'img'),name=el(p,'div','',cls)
+ image.alt=title
+ updates.push(()=>{if(snap.frames[key])image.src='data:image/jpeg;base64,'+snap.frames[key];name.textContent=s[key+'Name']})
+}
+function render(){
+ stopAudio();updates=[];panels=[];$('desk').replaceChildren()
+ prefix='machari:'+snap.name+':'+(sessionStorage.operatorName||snap.uid)+':'
+ if(can('video')||can('graphics'))monitor('preview','Prévisualisation','green')
+ monitor('program','Program','red')
+ let p=panel('Production'),stats=el(p,'p')
+ let images=el(p,'label','Moniteurs '),check=field(images,'checkbox','');check.checked=true;check.id='images'
+ btn(p,'Quitter ce poste',async()=>{stopAudio();await api('leave').catch(error);sessionStorage.removeItem('token');location.reload()})
+ updates.push(()=>{stats.textContent=[s.stats,'RTSP · vue la plus active · '+s.quality,'Envoi '+(s.stream?'actif':'arrêté')+' · YouTube '+s.youtube+' '+s.health,'Program REC '+(s.record?'●':'—')+' · WAV '+(s.wav?'●':'—')+' · ISO '+(snap.worker.on?'●':'—'),snap.worker.status||'',Object.keys(snap.locks).map(k=>'Verrou '+k).join(' · ')].join('\n')})
+ if(can('video')){
+  let v=panel('Réalisation')
+  for(const src of s.sources){
+   const b=btn(v,src.name,()=>cmd('preview',{id:src.id,before:s.preview}))
+   updates.push(()=>b.className=s.live===src.id?'red':s.preview===src.id?'green':'')
+  }
+  el(v,'article')
+  let fx=select(v,s.effects.map(x=>[x,x])),dur=field(v,'number',0.5);dur.min=.1;dur.max=10;dur.step=.1;dur.style.width='75px'
+  const take=style=>cmd('take',{style,id:s.preview,before:s.live,duration:+dur.value})
+  btn(v,'CUT',()=>take('Cut'),'red');btn(v,'Transition',()=>take(fx.value),'green')
+  const media=s.sources.filter(x=>!x.scene).map(x=>[x.id,x.name])
+  if(media.length){
+   const layout=el(v,'details');el(layout,'summary','Nouvelle composition')
+   const name=field(layout,'text','');name.placeholder='Nom de la scène'
+   const pattern=select(layout,s.layouts.map((n,i)=>[i,n]))
+   const choices=[0,1,2,3].map(i=>{let e=select(layout,media);e.selectedIndex=i%media.length;return e})
+   btn(layout,'Créer en Preview',()=>cmd('scene',{layout:+pattern.value,name:name.value,sources:choices.map(x=>x.value),before:s.preview}))
+  }
+  for(const c of s.sources.filter(x=>x.camera&&can('ptz'))){
+   let a=el(v,'article',c.name+' · PTZ '),n=field(a,'number',1);n.min=1;n.max=99
+   ;['←','→','↑','↓','Zoom +','Zoom −'].forEach((label,value)=>btn(a,label,()=>cmd('nudge',{id:c.id,value})))
+   btn(a,'Rappeler',()=>cmd('preset',{id:c.id,value:+n.value}))
+  }
+ }
+ if(can('youtube')){
+  let v=panel('YouTube'),event=el(v,'p')
+  const b=btn(v,'',()=>{let on=s.stream;if(confirm((on?'Terminer':'Démarrer')+' le direct '+s.visibility+' ?'))cmd(on?'stopLive':'startLive',{id:s.event})})
+  updates.push(()=>{event.textContent=s.event?s.visibility+' · https://youtu.be/'+s.event:'Préparer un événement sur le Mac';b.hidden=!s.event;b.textContent=s.stream?'Terminer':'Démarrer';b.className=s.stream?'red':''})
+ }
+ if(can('graphics')){
+  const g=panel('Habillages'),choice=select(g,s.titles.map(t=>[t.id,t.name])),title=field(g,'text',''),sub=field(g,'text',''),dur=field(g,'number',0)
+  title.id='graphic-title';title.placeholder='Titre';sub.placeholder='Sous-titre'
+  el(g,'small','Durée en secondes · 0 pour retrait manuel')
+  choice.onchange=()=>{let t=s.titles.find(x=>x.id===choice.value);if(t){title.value=t.text;sub.value=t.subtitle;dur.value=t.duration}}
+  choice.onchange()
+  function action(op,i){cmd(op,{id:choice.value,slot:i,before:s.slots[i].id,text:title.value,subtitle:sub.value,duration:+dur.value})}
+  btn(g,'Aperçu / masquer',()=>action('pretitle',0))
+  s.slots.forEach((v,i)=>{
+   let a=el(g,'article'),text=el(a,'small')
+   btn(a,'Diffuser',()=>action('title',i),'green')
+   let clear=btn(a,'Retirer',()=>action('clear',i),'red'),more=btn(a,'+10 s',()=>action('extend',i))
+   updates.push(()=>{let slot=s.slots[i];text.textContent=(i+1)+' · '+slot.text+(slot.left?' · '+slot.left+' s':'');clear.hidden=!slot.id;more.hidden=!slot.left})
+  })
+ }
+ if(can('audio')){
+  const a=panel('Mixeur · 48 kHz')
+  for(const t of s.tracks){
+   let row=el(a,'article',t.name),meter=el(row,'meter'),db=el(row,'small');meter.min=-60;meter.max=0;meter.high=-6;meter.low=-15;meter.optimum=-30
+   const track=()=>s.tracks.find(x=>x.id===t.id)
+   updates.push(()=>{let level=20*Math.log10(track().peak);meter.value=Math.max(-60,level);db.textContent=level.toFixed(1)+' dBFS'})
+   const send=(key,value,before)=>cmd('mix',{id:t.id,key,value,before})
+   if(['network','mic'].includes(t.kind)){
+    let con=btn(row,'',()=>cmd('connection',{id:t.id,on:!track().running}))
+    updates.push(()=>con.textContent=track().running?'Déconnecter':'Connecter')
+   }
+   for(const k of ['mute','solo','mono','cue','afv']){
+    if(k==='solo'&&t.kind==='main'||k==='afv'&&!t.camera)continue
+    let b=btn(row,k.toUpperCase(),()=>{let x=track().mix[k];send(k,1-x,x)})
+    updates.push(()=>{b.className=track().mix[k]?'on':'';b.disabled=k==='mono'&&t.kind==='mic'&&track().running})
+   }
+   let details=el(row,'details');el(details,'summary','Traitement et délai')
+   for(const [key,min,max,step] of [['volume',0,1,.01],['gain',-24,24,.5],['pan',-1,1,.01],['low',-12,12,.5],['mid',-12,12,.5],['high',-12,12,.5],['gate',-80,0,1],['threshold',-60,0,1],['ratio',1,20,.5],['ceiling',-20,0,.5],['delay',0,2000,1]]){
+    let label=el(key==='volume'?row:details,'div',key+' '),f=field(label,'range',0),val=el(label,'span')
+    Object.assign(f,{min,max,step});let before
+    f.onpointerdown=()=>before=track().mix[key];f.oninput=()=>val.textContent=f.value
+    f.onchange=()=>{send(key,+f.value,before??track().mix[key]);before=undefined;f.blur()}
+    updates.push(()=>{if(document.activeElement!==f){f.value=track().mix[key];val.textContent=f.value}})
+   }
+  }
+ }
+ if(can('record')){
+  const r=panel('Enregistrement')
+  for(const [key,op,label] of [['record','program','Program'],['wav','wav','Pistes WAV']]){
+   const b=btn(r,'',()=>{if(!s[key]||confirm('Arrêter '+label+' ?'))cmd(op,{on:!s[key]})})
+   updates.push(()=>{b.textContent=(s[key]?'Arrêter ':'Démarrer ')+label;b.className=s[key]?'red':''})
+  }
+  let info=el(r,'p'),inputs=[]
+  for(const id of snap.worker.sources||[]){const c=field(el(r,'label',id),'checkbox',id);c.checked=true;inputs.push(c)}
+  let b=btn(r,'',()=>{if(!snap.worker.on||confirm('Arrêter les ISO ?'))cmd('capture',{on:!snap.worker.on,ids:inputs.filter(c=>c.checked).map(c=>c.value)})})
+  updates.push(()=>{let w=snap.worker;info.textContent=w.online?w.status+' · '+(w.free/1e9).toFixed(1)+' Go libres · '+(w.rate/1e6).toFixed(2)+' Mo/s':'Enregistreur ISO hors ligne';b.hidden=!w.online;b.textContent=w.on?'Arrêter ISO':'Lancer ISO';inputs.forEach(c=>c.disabled=w.on)})
+ }
+ if(can('admin')){
+  const a=panel('Administration'),users=select(a,[]),roles=select(a,snap.profiles.map(n=>[n,n]));roles.multiple=true
+  let selected=()=>[...roles.selectedOptions].map(x=>x.value)
+  btn(a,'Appliquer',()=>cmd('assign',{id:users.value,roles:selected()}))
+  btn(a,'Déconnecter',()=>cmd('kick',{id:users.value}))
+  let invite=el(a,'small')
+  btn(a,'Inviter',async()=>{let res=await cmd('invite',{roles:selected()});if(res)invite.textContent=res.code+' · valable 5 min'})
+  let domain=select(a,['video','audio','ptz','record','graphics','youtube'].map(k=>[k,k]))
+  btn(a,'Réserver',()=>cmd('lock',{key:domain.value,id:users.value}))
+  btn(a,'Libérer',()=>cmd('lock',{key:domain.value,id:''}))
+  let tech=el(a,'p')
+  updates.push(()=>{const names=snap.users.map(u=>u.id).join();if(users.dataset.ids!==names){users.dataset.ids=names;users.replaceChildren();snap.users.forEach(u=>users.add(new Option(u.name,u.id)))}
+   tech.textContent=snap.users.map(u=>[u.online?'●':'○',u.name,u.ip,u.ms+' ms',u.roles.join(', ')].join(' · ')).join('\n')})
+ }
+ if(snap.caps.length){
+ const chat=panel('Équipe'),history=el(chat,'p'),msg=field(chat,'text','')
+ function say(text){if(text)api('chat',{text}).catch(error);msg.value=''}
+ btn(chat,'Envoyer',()=>say(msg.value));msg.onkeydown=e=>{if(e.key==='Enter')say(msg.value)}
+ for(const text of ['Préparer le bandeau','Changer de caméra','Corriger le son','Incident technique'])btn(chat,text,()=>say(text))
+ updates.push(()=>{let text=snap.events.slice(-7).map(e=>e.time+' · '+e.who+' · '+e.text).join('\n');if(history.textContent!==text){history.textContent=text;if(document.hidden)document.title='● Machari · Équipe'}})
+ const inter=panel('Intercom · casque recommandé')
+ el(inter,'small','Écoute différée · blocs de 100 ms + réseau et tampon navigateur. Ne pas utiliser pour la synchronisation.')
+ let enable=btn(inter,'Activer l’écoute équipe',async()=>{try{audio=new AudioContext({sampleRate:16000});await audio.resume();enable.hidden=true;voice=true;receive(audio)}catch(e){error(e)}})
+ let talk=btn(inter,'Maintenir pour parler',startTalk);talk.id='talk';talk.onclick=null;talk.onpointerdown=startTalk
+ talk.onpointerup=talk.onlostpointercapture=talk.onpointercancel=endTalk
+ if(can('audio')){let m=btn(inter,'Écouter le Master',()=>{if(!voice)return error('Activer l’écoute équipe');listen=!listen;m.className=listen?'on':''})}
+ }
+ const saved=JSON.parse(localStorage[prefix+'order']||'[]')
+ for(let key of saved){let p=panels.find(x=>x.dataset.key===key);if(p)$('desk').append(p)}
+}
+let held=false
+async function startTalk(e){
+ if(!voice)return error('Activer l’écoute équipe')
+ e.target.setPointerCapture(e.pointerId);held=true
+ try{
+ const m=await navigator.mediaDevices.getUserMedia({audio:true})
+ if(!held){m.getTracks().forEach(t=>t.stop());return}
+ const ctx=audio,src=ctx.createMediaStreamSource(m),proc=ctx.createScriptProcessor(2048,1,1)
+ mic={m,src,proc};$('talk').className='red'
+ proc.onaudioprocess=e=>{
+  if(!held)return
+  let samples=e.inputBuffer.getChannelData(0),buf=Int16Array.from(samples,v=>Math.max(-1,Math.min(1,v))*32767)
+  api('voice',{data:btoa(String.fromCharCode(...new Uint8Array(buf.buffer)))}).catch(error)
+ }
+ src.connect(proc);proc.connect(ctx.destination)
+ }catch(e){endTalk();error(e)}
+}
+function endTalk(){held=false;if(mic){mic.m.getTracks().forEach(t=>t.stop());mic.src.disconnect();mic.proc.disconnect();mic=null}if($('talk'))$('talk').className=''}
+function stopAudio(){endTalk();voice=false;listen=false;serial=undefined;playing={};if(audio)audio.close();audio=null}
+window.onblur=endTalk;window.onpagehide=stopAudio
+async function receive(ctx){
+ while(audio===ctx){
+  try{
+   const r=await api('voice',{serial,monitor:listen});if(ctx!==audio)return;serial=r.serial
+   for(const [key,data] of r.blocks){
+    const pcm=new Int16Array(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer),buf=ctx.createBuffer(1,pcm.length,16000)
+    buf.getChannelData(0).set(Float32Array.from(pcm,x=>x/32768))
+    const node=ctx.createBufferSource();node.buffer=buf;node.connect(ctx.destination)
+    let time=Math.max(ctx.currentTime+.015,playing[key]||0);if(time-ctx.currentTime>.6)continue
+    node.start(time);playing[key]=time+buf.duration
+   }
+  }catch(e){endTalk();error(e)}
+  await delay(85)
+ }
+}
+async function run(){
+ $('login').hidden=true
+ let ping=0
+ while(true){
+  try{
+   if(Date.now()>ping){let t=performance.now();await api('ping');ms=Math.round(performance.now()-t);ping=Date.now()+3000}
+   snap=await api('sync',{rev:snap.rev,ms,images:$('images')?.checked??true});s=snap.state
+   if(!s.slots){await delay(200);continue}
+   $('eventName').textContent=snap.name+' · '+snap.roles.join(' + ');$('status').textContent='● '+ms+' ms'
+   const sig=JSON.stringify([snap.caps,s.sources,s.tracks?.map(t=>[t.id,t.name]),s.titles,snap.worker.sources])
+   if(sig!==signature){render();signature=sig}
+   updates.forEach(f=>f())
+  }catch(e){$('status').textContent='Reconnexion…';endTalk();await delay(1200)}
+ }
+}
+if(token)run()
+</script></html>

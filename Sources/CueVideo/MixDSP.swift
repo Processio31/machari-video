@@ -97,10 +97,21 @@ final class PCMQueue {
         while phase < Double(frames) {
             let frame = read(Int(phase))
             samples[(start + count) % samples.count] = frame
-            if count == samples.count { start = (start + 1) % samples.count } else { count += 1 }
+            if count == samples.count { lost += 1; start = (start + 1) % samples.count } else { count += 1 }
             phase += rate / 48000
         }
         phase -= Double(frames)
+    }
+    private(set) var lost = 0
+    func drain() -> ([Stereo],Int) {
+        lock.lock()
+        let n = count,offset = start,skipped = lost
+        if n == 0 {lock.unlock();return ([],0)}
+        let end = min(samples.count,offset+n)
+        var result = Array(samples[offset..<end])
+        if n > end-offset {result.append(contentsOf:samples.prefix(n-end+offset))}
+        start = 0;count = 0;lost = 0;lock.unlock()
+        return (result,skipped)
     }
     func clear() {
         lock.lock()

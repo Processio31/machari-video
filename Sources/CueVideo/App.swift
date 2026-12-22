@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let env = ProcessInfo.processInfo.environment
         #if DEBUG
+        if let folder = env["MACHARI_TEST_ROOM"] {ProductionHost.shared.integration(URL(fileURLWithPath:folder));return}
         if env["CUEVIDEO_STUDIO_CHECK"] == "1" { StudioChecks.run(); return }
         #endif
         // Self-tests name their own switcher; otherwise the config file says where it is.
@@ -196,6 +197,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.addButton(withTitle:"Arrêter et quitter")
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         }
+        ProductionHost.shared.stop()
+        ProductionHost.shared.finishWrites()
         output.stream.stop()
         output.record.stop()
         ProjectStore.shared.save()
@@ -224,6 +227,9 @@ struct CueVideoApp: App {
         .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
+        Window("Productions",id:"productions") {
+            ProductionPanel().frame(minWidth:730,minHeight:540)
+        }
         Window("Machari • Sortie programme", id: "program") {
             ProgramWindow().booth().background(ProgramAnchor()).background(Color.black).ignoresSafeArea()
         }.defaultSize(width: 960, height: 540)
@@ -234,11 +240,15 @@ struct CueVideoApp: App {
 /// The menu bar. View opens each page; Switcher and Camera hold what the Operate page's
 /// buttons do, so the keys can be found.
 struct BoothCommands: Commands {
+    @Environment(\.openWindow) private var open
     @ObservedObject private var booth = Booth.shared
     @ObservedObject private var store = Booth.shared.store
     @ObservedObject private var cast = StageCast.shared
 
     var body: some Commands {
+        CommandMenu("Productions") {
+            Button("Gérer les productions…") { open(id:"productions") }
+        }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { booth.show(.setup) }.keyboardShortcut(",")
         }

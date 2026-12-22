@@ -8,9 +8,16 @@ final class MixLane {
     var dsp = Dynamics()
     private let lock = NSLock()
     private var peak: Float = 0, clip = false
+    private var remotePeak: Float = 0
+    func samplePeak() -> Float {
+        lock.lock()
+        defer { remotePeak = 0; lock.unlock() }
+        return remotePeak
+    }
     func record() {
         guard lock.try() else { return }
         peak = max(peak, dsp.peak)
+        remotePeak = max(remotePeak,dsp.peak)
         clip = clip || dsp.clipped
         lock.unlock()
     }
@@ -26,6 +33,10 @@ final class MixRender {
         let lane: MixLane
         let config: Strip
         let enabled: Bool
+    }
+    private var taps = [String:PCMQueue]()
+    func setTaps(_ next:[String:PCMQueue]) {
+        lock.lock(); taps = next; lock.unlock()
     }
     private var routes: [Route] = []
     private let lock = NSLock()
@@ -52,16 +63,20 @@ final class MixRender {
         }
         let current = routes
         let sinks = outputs
+        let capture = taps
         lock.unlock()
         for i in 0..<n { sum[i] = .zero; phones[i] = .zero }
         for r in current where r.config.kind != "main" {
             r.lane.queue.pop(n, into: &scratch)
+            capture["raw:"+r.config.id]?.put(n) { self.scratch[$0] }
             r.lane.dsp.configure(r.config)
             for i in 0..<n {
                 let v = r.lane.dsp.tick(scratch[i])
+                scratch[i] = v
                 if r.enabled { sum[i] += v }
                 if r.config.cue { phones[i] += v }
             }
+            capture["post:"+r.config.id]?.put(n) { self.scratch[$0] }
             r.lane.record()
         }
         guard let main = current.first(where: { $0.config.kind == "main" }) else {
@@ -69,6 +84,7 @@ final class MixRender {
             right.update(repeating: 0, count: n)
             return
         }
+        capture["raw:"+main.config.id]?.put(n) { self.sum[$0] }
         main.lane.dsp.configure(main.config)
         for i in 0..<n {
             let v = main.lane.dsp.tick(main.enabled ? sum[i] : .zero)
@@ -76,6 +92,8 @@ final class MixRender {
             right[i] = main.enabled ? v.y : 0
             if main.config.cue && main.enabled { phones[i] += v }
         }
+        capture["post:"+main.config.id]?.put(n) { Stereo(left[$0],right[$0]) }
+        capture["monitor"]?.put(n) { Stereo(left[$0],right[$0]) }
         main.lane.record()
         for output in sinks { output.put(n) { Stereo(left[$0],right[$0]) } }
         monitor.put(n) { self.phones[$0] }

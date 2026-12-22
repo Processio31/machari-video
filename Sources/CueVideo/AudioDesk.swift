@@ -80,6 +80,7 @@ final class AudioDesk: ObservableObject {
     var active = Set<UUID>() { didSet { route() } }
 
     init() { route() }
+    func setTaps(_ taps:[String:PCMQueue]) { render.setTaps(taps) }
     func lane(_ id: String) -> MixLane {
         if let existing = lanes[id] { return existing }
         let result = MixLane()

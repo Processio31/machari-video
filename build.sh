@@ -11,6 +11,8 @@ zsh Tools/build-encoder.sh "$(dirname "$BIN")/machari-encoder"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/CueVideo"
+mkdir -p "$APP/Contents/Resources/Production"
+cp Tools/Production/{server.py,desk.html,recorder.py,recorder.example.json} "$APP/Contents/Resources/Production/"
 if [[ -x "$(dirname "$BIN")/machari-encoder" ]]; then cp "$(dirname "$BIN")/machari-encoder" "$APP/Contents/MacOS/"; fi
 cp "$(dirname "$BIN")/cuevideo-mcp" "$APP/Contents/MacOS/cuevideo-mcp"
 cp Resources/Figtree-VariableFont_wght.ttf "$APP/Contents/Resources/"

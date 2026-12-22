@@ -1,5 +1,9 @@
 # Machari Broadcast
 
+## Productions multi-opérateurs
+
+Ouvrir **Productions → Gérer les productions** pour organiser la régie en réseau local. Le mode autonome reste actif par défaut. Consulter le [guide des postes, des invitations et de l’enregistrement ISO](docs/Multi-Operator.md).
+
 ## Régie Mac · macOS 14 et versions ultérieures
 
 1. Dans **Studio → Mac**, clique sur **Configurer les PTZ** pour définir les caméras et leur vidéo (RTSP, NDI ou Canon). Une adresse de contrôle PTZ seule ne fournit pas nécessairement d'image. Vérifie le flux principal et le sous-flux RTSP.

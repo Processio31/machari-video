@@ -119,6 +119,7 @@ struct ExportOverlay:View {
         self.width = width;self.height = height
         let attrs:[String:Any] = [kCVPixelBufferWidthKey as String:width,kCVPixelBufferHeightKey as String:height,
             kCVPixelBufferPixelFormatTypeKey as String:kCVPixelFormatType_32BGRA,
+            kCVPixelBufferMetalCompatibilityKey as String:true,kCVPixelBufferIOSurfacePropertiesKey as String:[:],
             kCVPixelBufferCGImageCompatibilityKey as String:true,kCVPixelBufferCGBitmapContextCompatibilityKey as String:true]
         CVPixelBufferPoolCreate(nil,nil,attrs as CFDictionary,&pool)
     }
@@ -126,6 +127,7 @@ struct ExportOverlay:View {
         guard let pool else { return nil }
         var pixel:CVPixelBuffer?
         guard CVPixelBufferPoolCreatePixelBuffer(nil,pool,&pixel) == kCVReturnSuccess, let pixel else { return nil }
+        if MetalProgram.shared.composite(into:pixel) {return pixel}
         let view = ProgramPicture().booth().environment(\.exportingProgram,true)
             .environment(\.colorScheme,.dark).frame(width:CGFloat(width),height:CGFloat(height))
         let renderer = ImageRenderer(content:view)

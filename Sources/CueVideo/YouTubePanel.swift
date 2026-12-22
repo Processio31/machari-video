@@ -8,7 +8,9 @@ extension YEvent {
         NSPasteboard.general.setString(url.absoluteString,forType:.string)
     }
     var visibility:String { ["private":"Privé","public":"Public","unlisted":"Non répertorié"][draft.privacy] ?? draft.privacy }
-    var qr:NSImage? {
+    var qr:NSImage? { makeQR(url) }
+}
+func makeQR(_ url:URL) -> NSImage? {
         guard let f = CIFilter(name:"CIQRCodeGenerator") else {return nil}
         f.setValue(Data(url.absoluteString.utf8),forKey:"inputMessage")
         guard let output = f.outputImage else {return nil}
@@ -16,7 +18,6 @@ extension YEvent {
         let image = NSImage(size:rep.size)
         image.addRepresentation(rep)
         return image
-    }
 }
 struct YouTubeStatus:View {
     @ObservedObject var yt = YouTubeDesk.shared

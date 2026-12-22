@@ -6,6 +6,7 @@ final class VideoProfile: ObservableObject {
     static let shared = VideoProfile()
     @Published var height = 1080
     @Published var fps = 60
+    var lastRate = "—"
     private var samples: [ObjectIdentifier:(shown:Int, missed:Int)] = [:]
     func mark(_ view: NSView, skipped: Int) {
         let key = ObjectIdentifier(view)
@@ -36,7 +37,7 @@ struct StudioVitals: View {
     @State private var summary = ""
     @State private var last = ProcessInfo.processInfo.systemUptime
     @State private var cpu = clock()
-    private static func gpu() -> String {
+    static func gpu() -> String {
         var index: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &index) == KERN_SUCCESS else { return "—" }
         defer { IOObjectRelease(index) }
@@ -58,6 +59,7 @@ struct StudioVitals: View {
                 let percent = Int(Double(used-cpu)*100 / Double(CLOCKS_PER_SEC)/dt)
                 let frames = VideoProfile.shared.drain()
                 let rate = frames.map { "\(Int((Double($0.0)/dt).rounded())) i/s · \($0.1) sautées" } ?? "—"
+                VideoProfile.shared.lastRate = rate
                 summary = "CPU \(percent)%   GPU \(Self.gpu())   RTSP \(rate)"
                 last = time
                 cpu = used

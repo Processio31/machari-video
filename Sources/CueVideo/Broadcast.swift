@@ -119,6 +119,7 @@ final class Broadcast: ObservableObject {
     static let shared = Broadcast()
     let stream = OutputJob(network:true)
     let record = OutputJob(network:false)
+    let relay = OutputJob(network:true)
     weak var window:NSWindow?
     @Published var config:PublishPreferences {
         didSet {
@@ -137,7 +138,7 @@ final class Broadcast: ObservableObject {
         else { config = PublishPreferences() }
     }
     func updateMaster() {
-        AudioDesk.shared.outputQueues([stream,record].filter(\.active).map(\.queue))
+        AudioDesk.shared.outputQueues([stream,record,relay].filter(\.active).map(\.queue))
     }
     @MainActor func startStream(_ open:OpenWindowAction) {
         do {
@@ -152,7 +153,7 @@ final class Broadcast: ObservableObject {
     }
     @MainActor func startRecord(_ open:OpenWindowAction) {
         do {
-            guard let folder = config.directory,folder.isFileURL,FileManager.default.isWritableFile(atPath:folder.path) else {
+            guard let folder = ProductionHost.shared.programFolder ?? config.directory,folder.isFileURL,FileManager.default.isWritableFile(atPath:folder.path) else {
                 issue = "Choisis un dossier accessible pour l’enregistrement.";panel = true;return
             }
             let item = config.recording
@@ -163,6 +164,7 @@ final class Broadcast: ObservableObject {
             issue = nil
             open(id:"program")
             record.start(item,to:url.path)
+            ProductionHost.shared.startProgramReport(url)
         } catch { issue = error.localizedDescription;panel = true }
     }
 }

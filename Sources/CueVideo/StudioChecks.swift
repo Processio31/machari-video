@@ -3,6 +3,7 @@ import AppKit
 import SwiftUI
 import ScreenCaptureKit
 import CoreImage
+import AVFoundation
 import CueATEM
 
 enum StudioChecks {
@@ -80,7 +81,38 @@ enum StudioChecks {
         precondition(GoogleLive.desktopClient("123-test.apps.googleusercontent.com"," ") == nil)
         print("YouTube offline checks OK")
     }
+    static func productionWAV() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? FileManager.default.removeItem(at:folder)}
+        for path in ["Audio multipiste","Journaux"] {
+            try FileManager.default.createDirectory(at:folder.appendingPathComponent(path),withIntermediateDirectories:true)
+        }
+        let audio = ProductionAudio()
+        let render = MixRender()
+        let lanes = [MixLane(),MixLane()]
+        render.update(zip(lanes,Strip.defaults).map {MixRender.Route(lane:$0.0,config:$0.1,enabled:true)})
+        let taps = try audio.start(folder:folder,tracks:Strip.defaults,mode:"both",bits:24)
+        render.setTaps(taps)
+        var l = [Float](repeating:0,count:1024),r = l
+        for _ in 0..<12 {
+            lanes[1].queue.put(1024){_ in Stereo(0.5,-0.5)}
+            render.block(1024,left:&l,right:&r)
+        }
+        render.setTaps([:]);audio.stop();audio.queue.sync {}
+        let urls = try FileManager.default.contentsOfDirectory(at:folder.appendingPathComponent("Audio multipiste"),includingPropertiesForKeys:nil)
+        precondition(urls.count==4)
+        for url in urls {
+            let file = try AVAudioFile(forReading:url)
+            precondition(file.length==12288)
+            let pcm = AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:1024)!
+            try file.read(into:pcm)
+            let expected:Float = url.lastPathComponent.contains("0-Master-post") ? 0.2 : url.lastPathComponent.contains("1-Musique-raw") ? 0.5 : 0.25
+            precondition(abs(pcm.floatChannelData![0][500]-expected)<0.001)
+        }
+        print("OK WAV · quatre pistes 24 bits, niveaux et longueurs")
+    }
     static func run() {
+        try! productionWAV()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let bus = StudioBus()
         let a = StudioInput.camera(PTZCamera())
