@@ -6,10 +6,10 @@ import AppKit
 ///
 /// Claude Desktop reads its local connectors from
 /// ~/Library/Application Support/Claude/claude_desktop_config.json, under "mcpServers".
-/// We add or update one entry, "churchfront-video", and leave everything else in the file
+/// We add or update one entry, "machari-video", and leave everything else in the file
 /// as it was. The first time we change an existing file, a copy is kept beside it.
 enum ClaudeConnect {
-    static let serverName = "churchfront-video"
+    static let serverName = "machari-video"
 
     enum State: Equatable {
         case noClaude          // Claude Desktop isn't installed
@@ -52,7 +52,7 @@ enum ClaudeConnect {
         return obj
     }
 
-    /// Adds (or points at this copy) the churchfront-video entry. Returns an error message,
+    /// Adds (or points at this copy) the machari-video entry. Returns an error message,
     /// or nil when it worked.
     @discardableResult
     static func connect() -> String? {
@@ -68,7 +68,7 @@ enum ClaudeConnect {
                 }
                 config = obj
             }
-            let backup = configURL.deletingLastPathComponent().appendingPathComponent("claude_desktop_config.before-churchfront-video.json")
+            let backup = configURL.deletingLastPathComponent().appendingPathComponent("claude_desktop_config.before-machari-video.json")
             if !fm.fileExists(atPath: backup.path) { try? fm.copyItem(at: configURL, to: backup) }
         }
         var servers = config["mcpServers"] as? [String: Any] ?? [:]
@@ -84,7 +84,7 @@ enum ClaudeConnect {
         return state() == .connected ? nil : "Saved, but Claude's settings didn't read back as expected."
     }
 
-    /// Takes the churchfront-video entry out again, leaving the rest of the file alone.
+    /// Takes the machari-video entry out again, leaving the rest of the file alone.
     @discardableResult
     static func disconnect() -> String? {
         var config = readConfig()

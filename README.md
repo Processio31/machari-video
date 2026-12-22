@@ -1,14 +1,12 @@
 # Machari Broadcast
 
 A simple ATEM control surface for church booths, with PTZ camera control and live
-camera previews. Part of the Churchfront App Suite (Churchfront Cues, Churchfront Screens,
-Churchfront Lights, Churchfront Tracks). Native macOS 14+, SwiftUI.
+camera previews. Native macOS 14+, SwiftUI.
 
 - `Sources/CueATEM`: the shared engine. `ATEM.swift` speaks the ATEM network
   protocol (UDP 9910) with two-way state; `PTZ.swift` drives Canon cameras over
   Canon's HTTP control and VISCA cameras (VISCA over IP UDP 52381, or VISCA over
   TCP 5678); `CameraLogin.swift` keeps the cameras' admin login in the Keychain.
-  Meant to be used by Churchfront Screens (slide actions) and Churchfront Cues too.
 - `Sources/NDIBridge`: copied from Churchfront Screens; loads the NDI runtime at run time.
 - `Sources/CueVideo`: the app.
   - One window with two views, switched in the top bar or the View menu:
@@ -50,7 +48,7 @@ Machari Broadcast if it isn't running; listing the tools (which every Claude ses
 when it starts) does not. `.mcp.json` registers it for Claude Code sessions in this folder.
 
 **Connecting Claude on a church's Mac:** Setup > AI assistant > **Connect Claude** adds a
-`churchfront-video` entry to the Claude desktop app's `claude_desktop_config.json` (everything
+`machari-video` entry to the Claude desktop app's `claude_desktop_config.json` (everything
 else in that file is kept, and a copy of it is saved first). After Claude restarts, asking it
 to "help me set up Machari Broadcast" works: `find_devices` finds the ATEM (UDP 9910 hello to
 the local /24), Canon cameras (their HTTP page) and anything on Bonjour (NDI sources,
@@ -89,9 +87,9 @@ In the config file, this is `mixNames`, `screens` and `routes`. Claude can use `
 
 ## Graphics and lower thirds previews (NDI)
 
-Tiles and the Next and Live monitors can show any NDI source, typically a Churchfront Screens screen with an NDI output added. In Setup, under Volunteer source row, pick the NDI picture for a non-camera source such as Graphics. Under Key buttons, pick an NDI source with alpha (such as Churchfront Screens' lower thirds sent with alpha). It is laid over the Next and Live pictures when the key is on them: on Live when it's on air, and on Next when it will be on air after the next Cut or Fade (a tied DSK or a key selected in the next transition).
+Tiles and the Next and Live monitors can show any NDI source, typically a presentation screen with an NDI output added. In Setup, under Volunteer source row, pick the NDI picture for a non-camera source such as Graphics. Under Key buttons, pick an NDI source with alpha (such as lower thirds sent with alpha). It is laid over the Next and Live pictures when the key is on them: on Live when it's on air, and on Next when it will be on air after the next Cut or Fade (a tied DSK or a key selected in the next transition).
 
-Previews use NDI's low-bandwidth preview stream, so they cost little network or processor time. They need the NDI runtime on this Mac (NDI Tools). In the config file, it's the `ndi` field on a source or key, with the exact name from Setup or Claude's `list_ndi_sources`. The preview shows what Churchfront Screens is drawing, not the switcher's actual output.
+Previews use NDI's low-bandwidth preview stream, so they cost little network or processor time. They need the NDI runtime on this Mac (NDI Tools). In the config file, it's the `ndi` field on a source or key, with the exact name from Setup or Claude's `list_ndi_sources`. The preview shows what the NDI source is sending, not the switcher's actual output.
 
 ## Camera pictures over RTSP
 
@@ -129,7 +127,7 @@ The shots are for where people stood during the scan. Claude can use `scan_stage
 ## Canon cameras take one controller at a time
 
 Only one session controls a Canon camera at a time. If another controller (another
-copy of Machari Broadcast or Churchfront Cues, a Companion Canon connection, an RC-IP100) keeps
+copy of Machari Broadcast, a Companion Canon connection, an RC-IP100) keeps
 claiming the same cameras, the two trade control and the joystick seems broken.
 Machari Broadcast shows "waiting for control" when this happens; close the other one.
 

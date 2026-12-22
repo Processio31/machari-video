@@ -55,8 +55,8 @@ enum SetupPage: String, CaseIterable, Identifiable {
     var help: String? {
         switch self {
         case .switcher: return nil
-        case .sources: return "Keys 1 to 9 and 0 pick the tiles in this order. Leave the name blank to use the camera's name or the switcher's. Until any are added, the row shows every camera. For graphics or lyrics, choose the NDI source showing the same picture (in Churchfront Screens, add an NDI output to that screen) so the tile and the Next and Live monitors show it."
-        case .keys: return "Upstream keys cut on and off; DSKs fade at their own rate. Choose an NDI preview with alpha (in Churchfront Screens, send the lower thirds screen to NDI with alpha) to see the key laid over the Next and Live pictures."
+        case .sources: return "Keys 1 to 9 and 0 pick the tiles in this order. Leave the name blank to use the camera's name or the switcher's. Until any are added, the row shows every camera. For graphics or lyrics, choose the NDI source showing the same picture (in your presentation app, add an NDI output to that screen) so the tile and the Next and Live monitors show it."
+        case .keys: return "Upstream keys cut on and off; DSKs fade at their own rate. Choose an NDI preview with alpha (in your presentation app, send the lower thirds screen to NDI with alpha) to see the key laid over the Next and Live pictures."
         case .cameras: return "Canon (HTTP) works with no camera settings, reports where the camera points, and shows the presets saved on the camera. Most other cameras speak VISCA over IP (UDP 52381); PTZOptics also takes VISCA over TCP (5678). Set the switcher input each camera is plugged into, so putting it on Next lets the operator move it. For the picture, RTSP works with PTZOptics, OBSBOT and most IP cameras with no license: the tiles use the small sub stream and the Next and Live monitors the full-size main stream."
         case .tracking: return "Track (under the joystick) makes a Canon camera follow a person, using its preview picture. It frames them as a shoulders-up, waist-up or full-length follow shot: eyes near the upper third, headroom to suit the shot, lead room on the side they face or walk toward, and gentle eased moves. Zooming by hand keeps tracking and holds the new size. Moving the joystick, a shot or a preset hands the camera back."
         case .assistant: return "Connecting adds Machari Broadcast to the Claude desktop app on this Mac. Claude can then find your switcher and cameras on the network, set them up with you, and run the switcher when you ask. It checks with you before changing anything live. Claude for Mac is free from claude.ai/download."
@@ -159,7 +159,7 @@ struct SetupTab: View {
                             if let j = c.sources.firstIndex(where: { $0.input == s.input }) { c.sources[j].ndi = v }
                         } }
                         .frame(width: 280)
-                        .help("An NDI source showing what this input carries, such as a Churchfront Screens screen sent to NDI, for its tile and the Next and Live pictures.")
+                        .help("An NDI source showing what this input carries, such as a presentation screen sent to NDI, for its tile and the Next and Live pictures.")
                     }
                     Spacer(minLength: 0)
                     IconButton(icon: "chevron.up", help: "Move earlier in the row") { move(s.input, by: -1) }.disabled(i == 0)
@@ -203,7 +203,7 @@ struct SetupTab: View {
                         if let i = c.keys.firstIndex(of: k) { c.keys[i].ndi = v }
                     } }
                     .frame(width: 280)
-                    .help("An NDI source with alpha showing this key, such as Churchfront Screens' lower thirds sent to NDI with alpha. It's laid over the Next and Live pictures when the key is on them.")
+                    .help("An NDI source with alpha showing this key, such as lower thirds sent to NDI with alpha. It's laid over the Next and Live pictures when the key is on them.")
                     Spacer(minLength: 0)
                     IconButton(icon: "trash", help: "Remove this button") { store.update { $0.keys.removeAll { $0 == k } } }
                 }

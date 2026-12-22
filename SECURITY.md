@@ -7,7 +7,7 @@ ship, and how to tell us about a problem.
 ## Reporting a problem
 
 Please don't open a public issue for a security problem. Use **Report a vulnerability** on this
-repository's **Security** tab, which reaches Churchfront privately. Tell us what you found, how to
+repository's **Security** tab, which reaches the maintainers privately. Tell us what you found, how to
 reproduce it, and which version you were running. We'll reply, fix it, and credit you in the
 release notes if you'd like.
 
