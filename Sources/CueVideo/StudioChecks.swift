@@ -1,5 +1,7 @@
 #if DEBUG
 import AppKit
+import SwiftUI
+import ScreenCaptureKit
 import CoreImage
 import CueATEM
 
@@ -29,7 +31,57 @@ enum StudioChecks {
         art.show(0,lower)
     }
 
+    @MainActor static func programTest() async {
+        let window = NSWindow(contentRect:NSRect(x:40,y:40,width:960,height:540),styleMask:[.borderless],backing:.buffered,defer:false)
+        window.contentView = NSHostingView(rootView:ProgramWindow().booth())
+        window.title = "Programme de contrôle"
+        window.orderFront(nil)
+        let settings = EncodeOptions(height:720,fps:25,bitrate:3400,hardware:false)
+        let q = PCMQueue()
+        let encoder = ProgramEncoder(settings,network:false,audio:q)
+        encoder.report = { print("ENCODE",$0,$1,$2);fflush(stdout) }
+        encoder.failure = { msg in print("ERREUR",msg);fflush(stdout) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".mp4")
+        do {
+            try await Task.sleep(nanoseconds:500_000_000)
+            try await encoder.start(file.path,window:window)
+            for i in 0..<90 {
+                q.put(1920) { sample in Stereo(repeating:0.03*sin(Float(sample)*Float.pi/24)) }
+                if i == 30 { StudioBus.shared.take(fade:true) }
+                if i == 60 { Artwork.shared.clear(0) }
+                try await Task.sleep(nanoseconds:40_000_000)
+            }
+            encoder.stop()
+            try await Task.sleep(nanoseconds:1_000_000_000)
+            print("FICHIER",file.path)
+            exit(0)
+        } catch { print("ÉCHEC",error.localizedDescription);encoder.stop();exit(1) }
+    }
+    static func checkYouTube() {
+        var template = YDraft()
+        precondition(template.privacy == "private" && template.kids == nil)
+        template.channel = "channel"
+        template.kids = false
+        let first = template.fresh()
+        precondition(first.id != template.fresh().id && !first.title.contains("{date}"))
+        let event = YEvent(id:"video1",draft:first,stream:"stream1")
+        var saved = YStore()
+        saved.history = [event]
+        saved.pending = true
+        saved.templates = [template]
+        let bytes = try! JSONEncoder().encode(saved)
+        let restored = try! JSONDecoder().decode(YStore.self,from:bytes)
+        precondition(restored.pending && restored.history.first?.stream == "stream1")
+        precondition(restored.history.first?.url.absoluteString == "https://www.youtube.com/watch?v=video1")
+        precondition(restored.templates.first?.kids == false && event.qr != nil)
+        precondition(GoogleLive.query(["state":"x+y&z"]) == "state=x%2By%26z")
+        precondition(GoogleLive.desktopClient("123-test.apps.googleusercontent.com","test") != nil)
+        precondition(GoogleLive.desktopClient("123-test.apps.googleusercontent.com.invalid","test") == nil)
+        precondition(GoogleLive.desktopClient("123-test.apps.googleusercontent.com"," ") == nil)
+        print("YouTube offline checks OK")
+    }
     static func run() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let bus = StudioBus()
         let a = StudioInput.camera(PTZCamera())
         let b = StudioInput.camera(PTZCamera())
@@ -58,6 +110,7 @@ enum StudioChecks {
             if style != .cut {
                 precondition(bus.fading)
                 RunLoop.main.run(until: Date().addingTimeInterval(0.22))
+                if bus.fading { print("Diagnostic",bus.run?.amount as Any,bus.run?.timer?.isValid as Any, Thread.isMainThread) }
                 precondition(!bus.fading)
             }
             print("OK", style.rawValue)
@@ -75,6 +128,28 @@ enum StudioChecks {
         precondition(art.onAir.compactMap { $0 }.count == 3)
         for i in 0..<4 { art.clear(i) }
         print("OK layouts + overlays")
+        precondition(art.titles.count >= 31)
+        var g = Graphic.titleStyle(11)
+        g.duration = 0.18
+        g.speed = 0
+        art.show(0,g)
+        var edited = g
+        edited.title = "Hors antenne"
+        art.previewToggle(edited)
+        precondition(art.onAir[0]?.id == g.id && art.onAir[0]?.title == g.title)
+        art.extend(0,seconds:2)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.28))
+        precondition(art.onAir[0] != nil)
+        art.schedule(0,seconds:0.1)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.22))
+        precondition(art.onAir[0] == nil && art.preview?.title == edited.title)
+        art.previewToggle(edited)
+        g.wait = 0.1
+        art.show(0,g)
+        art.cancelPending(0)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+        precondition(art.onAir[0] == nil && art.pending.isEmpty)
+        print("OK aperçu, minuteurs et annulation")
         let green = CIImage(color: CIColor(red: 0, green: 1, blue: 0))
         let img = Matte.context.createCGImage(green, from: CGRect(x: 0,y: 0,width: 4,height: 4))!
         var graphic = Graphic()
@@ -94,6 +169,31 @@ enum StudioChecks {
         again.transitions.duration = 0
         precondition((try? again.validate()) == nil)
         print("OK configuration")
+        let z = Shelf()
+        z.layout.reconcile([a.id,b.id])
+        let first = z.layout.entries[0], second = z.layout.entries[1]
+        z.rename(first,name:"Plan large")
+        z.duplicate(first,name:"Copie")
+        z.layout.move(second.id,onto:first.id)
+        z.layout.reconcile([a.id,b.id])
+        precondition(z.layout.entries.count == 3 && z.layout.entries[0].source == b.id && z.layout.entries[1].alias == "Plan large")
+        let saved = try! JSONDecoder().decode(ShelfLayout.self,from:JSONEncoder().encode(z.layout))
+        precondition(saved.entries.map(\.id) == z.layout.entries.map(\.id))
+        z.layout.reconcile([b.id])
+        precondition(z.layout.entries.count == 1)
+        precondition(InputSpec(kind:.rtsp,address:"rtsp://127.0.0.1/test").valid)
+        precondition(!InputSpec(kind:.rtmp,address:"file:///invalid").valid)
+        print("OK sources")
+        for i in EncodeOptions.presets.indices {
+            var profile = PublishProfile()
+            profile.video.preset(i)
+            try! profile.video.validate()
+            let url = try! profile.destination("LOCAL-ONLY")
+            precondition(!profile.video.args(network:true,check:false).joined().contains("LOCAL-ONLY"))
+            precondition(!String(decoding:try! JSONEncoder().encode(profile),as:UTF8.self).contains("LOCAL-ONLY"))
+            precondition(url.hasSuffix("/LOCAL-ONLY"))
+        }
+        print("OK profils")
         let view = StudioBus()
         let scene = Composition(layers: [Graphic.titleStyle(2)])
         view.preview = .scene(scene)
@@ -138,6 +238,7 @@ enum StudioChecks {
             print("PCM réseau",peak)
             precondition(peak > 0.001 && peak < 0.03)
         }
+        checkYouTube()
         exit(0)
     }
 }

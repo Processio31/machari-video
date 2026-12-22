@@ -28,15 +28,16 @@ enum StudioInput: Identifiable {
     case camera(PTZCamera)
     case clip(StudioClip)
     case scene(Composition)
+    case feed(InputSpec)
     var visible: Set<UUID> {
         if case .scene(let scene) = self { return scene.visible }
         return [id]
     }
     var id: UUID {
-        switch self { case .camera(let c): return c.id; case .clip(let c): return c.id; case .scene(let s): return s.id }
+        switch self { case .feed(let f): return f.id; case .camera(let c): return c.id; case .clip(let c): return c.id; case .scene(let s): return s.id }
     }
     var name: String {
-        switch self { case .camera(let c): return c.name; case .clip(let c): return c.url.lastPathComponent; case .scene(let s): return s.name }
+        switch self { case .feed(let f): return f.name; case .camera(let c): return c.name; case .clip(let c): return c.url.lastPathComponent; case .scene(let s): return s.name }
     }
     var player: AVPlayer? {
         if case .clip(let c) = self { return c.player }
@@ -180,9 +181,9 @@ final class StudioBus: ObservableObject {
         syncPlayers()
     }
 
-    func load(audio: Bool) {
+    func load(audio: Bool,only: UTType? = nil) {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = audio ? [.audio] : [.image, .movie]
+        panel.allowedContentTypes = only.map { [$0] } ?? (audio ? [.audio] : [.image,.movie])
         panel.allowsMultipleSelection = !audio
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
@@ -220,6 +221,7 @@ struct ClipLayer: NSViewRepresentable {
 }
 
 struct CleanCamera: View {
+    @Environment(\.exportingProgram) var export
     let picture: CameraPicture
     var graphic: Graphic?
     @StateObject private var filter = FrameKey()
@@ -227,7 +229,12 @@ struct CleanCamera: View {
     @State private var active: CameraPicture?
     var body: some View {
         Group {
-            if case .rtsp(let url, let camera) = picture, graphic == nil || graphic?.key == .off {
+            if export {
+                if let frame = picture.liveImage {
+                    let result = graphic.flatMap { FrameLibrary.shared.keyed($0,frame) } ?? frame
+                    Image(decorative:result,scale:1).resizable().scaledToFit()
+                }
+            } else if case .rtsp(let url, let camera) = picture, graphic == nil || graphic?.key == .off {
                 RTSPVideo(feed: RTSPFeedHub.shared.feed(url,camera: camera),studio: true, stretch: graphic?.aspect == false)
             } else { converted }
         }
@@ -251,6 +258,7 @@ struct CleanCamera: View {
 private struct FeedID: Hashable { let camera: PTZCamera; let ndi: String? }
 
 struct StudioPicture: View {
+    @Environment(\.exportingProgram) var export
     let source: StudioInput?
     var tile = false
     @EnvironmentObject var ptz: PTZController
@@ -265,7 +273,8 @@ struct StudioPicture: View {
                 } else if tile { Image(systemName: "video.slash").foregroundStyle(.gray) }
             case .clip(let clip):
                 if let image = clip.image { Image(nsImage: image).resizable().scaledToFit() }
-                else if let player = clip.player { ClipLayer(player: player) }
+                else if let player = clip.player { if export { ExportVideo(player:player) } else { ClipLayer(player:player) } }
+            case .feed(let spec): InputPicture(spec,tile:tile)
             case .scene(let scene): ScenePicture(scene: scene)
             case nil: EmptyView()
             }

@@ -3,9 +3,37 @@
 ## Régie Mac · macOS 14 et versions ultérieures
 
 1. Dans **Studio → Mac**, clique sur **Configurer les PTZ** pour définir les caméras et leur vidéo (RTSP, NDI ou Canon). Une adresse de contrôle PTZ seule ne fournit pas nécessairement d'image. Vérifie le flux principal et le sous-flux RTSP.
-2. **Importer** ajoute les images et vidéos. Un clic prépare la source à gauche (vert). **Espace** coupe vers cette source, **Entrée** lance la transition sélectionnée. Le programme à droite est rouge. **Noir** garde la musique et les incrustations indépendantes.
+2. **Ajouter une source** ajoute les images et vidéos. Un clic prépare la source à gauche (vert). **Espace** coupe vers cette source, **Entrée** lance la transition sélectionnée. Le programme à droite est rouge. **Noir** garde la musique et les incrustations indépendantes.
 3. **Sortie** ouvre la fenêtre programme sans commandes. Utilise un bureau macOS étendu, déplace cette fenêtre vers le projecteur et passe-la en plein écran avec le bouton vert. La fermeture de cette fenêtre ne coupe pas le son.
 4. Le sélecteur **ATEM** donne accès à la régie matérielle existante. Il ne transfère pas la sortie Mac au mélangeur et ne coupe pas le programme Mac. Pour récupérer ce programme sur le mélangeur, raccorder une sortie vidéo du Mac à une entrée du mélangeur.
+
+### Sources et habillages
+
+Le curseur règle la taille des vignettes. Déplace-les par glisser-déposer. Le menu de chaque vignette permet de la renommer et de la dupliquer en partageant le flux d’origine. Un fichier vidéo peut aussi être copié avec un lecteur indépendant. La loupe agrandit temporairement la source. Fais glisser la barre sous les moniteurs pour changer la hauteur de la bibliothèque.
+
+Dans **Habillages**, choisis le canal, puis **Aperçu** pour vérifier le visuel à gauche. Clique sur la durée pour choisir le mode manuel ou automatique. **Diffuser** devient **Retirer**. Le compte à rebours, le bouton +10 s et la relance restent côté régie. Une étoile marque les favoris.
+
+### YouTube Live intégré
+
+1. Ouvre **Préparer un direct → Comptes de diffusion → Se connecter avec Google**. Sélectionne ton compte dans le navigateur et autorise la chaîne. Le retour dans Machari Broadcast est automatique. Répète pour les autres chaînes. La déconnexion locale efface les identifiants de la chaîne du Trousseau. Pour révoquer entièrement l’accès, utilise les paramètres du compte Google.
+2. Si la configuration initiale apparaît, cette version ne dispose pas encore du client de l’application. Le responsable de Machari doit activer [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com), configurer le consentement et les utilisateurs de test, puis créer un [client de bureau](https://console.cloud.google.com/auth/clients). Saisis une fois son identifiant et son secret dans la section de configuration locale. Ils restent dans le Trousseau sur ce Mac. Saisis ton mot de passe Google uniquement chez Google.
+3. Pour un essai, sélectionne **Privé**, renseigne le titre et l’audience, puis vérifie la chaîne et le profil d’encodage. Enregistre ces réglages dans **Modèles**. Le modèle garde le chemin local de la miniature. Utilise **{date}** pour insérer la date dans le titre.
+4. **Créer et obtenir le lien** réserve la vidéo sans envoyer le programme. **Démarrer le direct YouTube** crée la vidéo si nécessaire et envoie le programme immédiatement, même pour une date programmée. Attends **YouTube · En direct**. Vérifie le son et l’image avec le compte autorisé. Le QR code ne contourne pas la confidentialité.
+5. Arrête et confirme, puis attends **Terminé**. Vérifie le replay dans **Historique des directs**. Refais un essai pour vérifier que le lien change. Après une coupure, reprends la préparation existante. Si l’arrêt reste incertain, réessaie l’arrêt puis vérifie YouTube Studio avant de fermer.
+
+Une seule préparation active est prise en charge. La fermeture d’une préparation laisse l’événement sur YouTube. Les réglages de chat, commentaires et restriction d’âge restent dans Studio. Le tableau de bord relève la santé du signal toutes les 30 secondes en direct, sous réserve du quota API. Les statistiques locales concernent l’encodeur.
+
+#### Distribution avec connexion Google intégrée
+
+Pour éviter la configuration locale sur chaque Mac, fournir les variables d’environnement MACHARI_GOOGLE_CLIENT_ID et MACHARI_GOOGLE_CLIENT_SECRET à ./build.sh à chaque compilation distribuée. En leur absence, le script réutilise automatiquement le client local de `~/Library/Application Support/Machari Broadcast/GoogleDesktop.plist` si ce fichier existe. L’application générée contient alors ce client, même pour une compilation locale. Utiliser exclusivement un client OAuth de bureau dédié. Les ressources d’une application distribuée sont lisibles par ses utilisateurs. Ne jamais intégrer de secret de client web, de jeton personnel ou de clé de diffusion. Prévoir la validation Google avant diffusion publique selon les autorisations demandées. [Guide OAuth pour les applications de bureau](https://developers.google.com/identity/protocols/oauth2/native-app).
+
+### Sorties Mac en mode manuel
+
+Clique sur l’antenne à gauche de **Démarrer le direct**. Choisis le profil et enregistre la clé dans le Trousseau. Garde les clés hors du champ URL. Configure le dossier et la qualité de REC séparément. La sortie programme utilise un rendu interne de la composition et le son Master. Le débit affiché est celui des données encodées. L’indicateur LIVE confirme l’envoi, la visibilité et le chat se vérifient dans YouTube Studio. Vérifie la fonction de démarrage automatique de ton événement avant de tester. La coupure du réseau déclenche des tentatives de reconnexion.
+
+Le script build.sh compile le processus machari-encoder avec les bibliothèques FFmpeg de Homebrew. Leur présence reste nécessaire sur le Mac de diffusion. Pour tester hors ligne, lance python3 Tools/check-output.py avec le chemin du binaire en argument. Le test utilise uniquement un récepteur RTMP local et des fichiers temporaires.
+
+Les périphériques physiques passent par AVFoundation. Autorise la caméra, le micro et les captures d’écran sous macOS suivant tes besoins. Une présentation est capturée par sa fenêtre. Les entrées réseau RTMP et SRT utilisent FFmpeg à 720p. Les entrées réseau ne prennent pas en charge les identifiants intégrés aux URL. Au chargement, reconnecte les sources dans leur menu. Teste les cartes, l’audio et la charge au format prévu avant la diffusion.
 
 ### Préparer une diffusion
 

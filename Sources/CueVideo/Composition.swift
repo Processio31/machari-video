@@ -14,8 +14,11 @@ enum KeyType: String, Codable, CaseIterable {
 }
 enum Entrance: String, Codable, CaseIterable {
     case none = "Cut", dissolve = "Fondu", left = "Gauche", rise = "Bas", zoom = "Zoom"
+    case reveal = "Révélation", line = "Ligne", sequence = "Nom puis fonction", geo = "Géométrie", mask = "Masque"
     var animation: AnyTransition {
         switch self {
+        case .reveal,.line,.sequence,.geo,.mask:
+            return .modifier(active: MotionMask(phase:0,motion:self),identity:MotionMask(phase:1,motion:self))
         case .none: return .identity
         case .dissolve: return .opacity
         case .left: return .move(edge: .leading).combined(with: .opacity)
@@ -42,12 +45,14 @@ struct Graphic: Codable, Identifiable, Equatable {
     var key = KeyType.off, keyColor = "#00FF00", threshold = 0.32, softness = 0.08, spill = 0.0
     var design = 1
     var enter = Entrance.left, leave = Entrance.dissolve, speed = 0.4, duration = 0.0, wait = 0.0
+    var lastDuration: Double?
     var start = Date()
     func copy() -> Graphic { var g = self; g.id = UUID(); return g }
 
     static let styles = ["Intervenant", "Nom et fonction", "Information", "Institution", "Conférence",
-                         "Podcast", "Minimal", "Fil info", "Avec logo", "Plein écran", "Sous-titre"]
+                         "Podcast", "Minimal", "Fil info", "Avec logo", "Plein écran", "Sous-titre"] + Signature.all.map(\.name)
     static func titleStyle(_ i: Int) -> Graphic {
+        if i >= 11 { return Signature.all[i-11].make(i-11) }
         var g = Graphic(name: styles[i], kind: .lower, x: 0.055, y: 0.75, w: 0.56, h: 0.16, design: i)
         switch i {
         case 0: g.subtitle = ""; g.w = 0.4; g.h = 0.11; g.fill = 0.8
@@ -101,34 +106,72 @@ final class Artwork: ObservableObject {
     @Published var slots = Array<Graphic?>(repeating: nil, count: 4)
     @Published var onAir = Array<Graphic?>(repeating: nil, count: 4)
     @Published var waiting = Set<Int>()
+    @Published var retiring:[Int:(Graphic,Date)] = [:]
+    @Published var preview: Graphic?
+    @Published var pending: [Int:UUID] = [:]
+    @Published var deadlines: [Int:Date] = [:]
+    @Published var favorites = Set<UUID>()
     private var jobs: [Int:DispatchWorkItem] = [:]
-    func clear(_ i: Int) {
-        jobs[i]?.cancel()
-        jobs[i] = nil
+    private var delayed: [Int:DispatchWorkItem] = [:]
+
+    func favorite(_ id: UUID) {
+        if favorites.contains(id) { favorites.remove(id) } else { favorites.insert(id) }
+    }
+    func previewToggle(_ graphic: Graphic) {
+        var g = graphic
+        g.start = Date()
+        g.hidden = false
+        withAnimation(.easeInOut(duration:g.speed)) { preview = preview?.id == g.id ? nil : g }
+    }
+    func cancelPending(_ i: Int) {
+        delayed.removeValue(forKey:i)?.cancel()
+        pending[i] = nil
         waiting.remove(i)
+    }
+    func clear(_ i: Int, keepPending: Bool = false) {
+        if !keepPending { cancelPending(i) }
+        jobs.removeValue(forKey:i)?.cancel()
+        deadlines[i] = nil
         let speed = onAir[i]?.speed ?? 0
-        withAnimation(.easeInOut(duration: speed)) { onAir[i] = nil }
+        if let old = onAir[i],speed > 0 {
+            let time = Date()
+            retiring[i] = (old,time)
+            DispatchQueue.main.asyncAfter(deadline:.now()+speed) { if self.retiring[i]?.1 == time { self.retiring[i] = nil } }
+        }
+        withAnimation(.easeInOut(duration:speed)) { onAir[i] = nil }
         StudioBus.shared.syncPlayers()
     }
-    func show(_ i: Int, _ graphic: Graphic) {
-        jobs[i]?.cancel()
+    func schedule(_ i:Int,seconds:Double) {
+        jobs.removeValue(forKey:i)?.cancel()
+        deadlines[i] = nil
+        guard onAir[i] != nil, seconds > 0 else { return }
+        deadlines[i] = Date().addingTimeInterval(seconds)
+        let hide = DispatchWorkItem { [weak self] in self?.clear(i,keepPending:true) }
+        jobs[i] = hide
+        DispatchQueue.main.asyncAfter(deadline:.now()+seconds,execute:hide)
+    }
+    func extend(_ i:Int,seconds:Double) {
+        guard let end = deadlines[i] else { return }
+        schedule(i,seconds:max(0,end.timeIntervalSinceNow)+seconds)
+    }
+    func show(_ i:Int,_ graphic:Graphic) {
+        cancelPending(i)
+        pending[i] = graphic.id
         waiting.insert(i)
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, self.pending[i] == graphic.id else { return }
+            self.pending[i] = nil
             self.waiting.remove(i)
-            var g = graphic.copy()
+            self.delayed[i] = nil
+            var g = graphic
             g.start = Date()
             g.hidden = false
-            withAnimation(.easeInOut(duration: g.speed)) { self.onAir[i] = g }
+            withAnimation(.easeInOut(duration:g.speed)) { self.onAir[i] = g }
             StudioBus.shared.syncPlayers()
-            if g.duration > 0 {
-                let hide = DispatchWorkItem { [weak self] in self?.clear(i) }
-                self.jobs[i] = hide
-                DispatchQueue.main.asyncAfter(deadline: .now()+g.duration+g.speed, execute: hide)
-            }
+            self.schedule(i,seconds:g.duration > 0 ? g.duration + (g.enter == .none ? 0 : g.speed) : 0)
         }
-        jobs[i] = work
-        if graphic.wait > 0 { DispatchQueue.main.asyncAfter(deadline: .now()+graphic.wait, execute: work) }
+        delayed[i] = work
+        if graphic.wait > 0 { DispatchQueue.main.asyncAfter(deadline:.now()+graphic.wait,execute:work) }
         else { work.perform() }
     }
 }
@@ -143,6 +186,7 @@ struct WebGraphic: NSViewRepresentable {
         view.setValue(false, forKey: "drawsBackground")
         if url.isFileURL { view.loadFileURL(url, allowingReadAccessTo: url) }
         else if url.scheme == "https" { view.load(URLRequest(url: url)) }
+        FrameLibrary.shared.register(view,url)
         return view
     }
     func updateNSView(_ nsView: WKWebView, context: Context) {}
@@ -191,6 +235,17 @@ struct TitleGraphic: View {
     }
     @ViewBuilder private var ornament: some View {
         switch g.design {
+        case 11,20,23,30:
+            Image(systemName: g.design == 20 ? "bolt.fill" : "dot.radiowaves.left.and.right")
+                .font(.system(size:44,weight:.black)).foregroundStyle(Color(studioHex:g.backing))
+                .frame(width:120).frame(maxHeight:.infinity).background(accent)
+        case 12,13,19,26:
+            HStack(spacing:8) { ForEach(0..<3,id: \.self) { i in Rectangle().fill(accent.opacity(1-Double(i)*0.25)).frame(width: Double(24-i*8)) } }
+                .rotationEffect(.degrees(-16)).padding(.leading,32)
+        case 15,29:
+            Image(systemName:"waveform").font(.system(size:72,weight:.semibold)).foregroundStyle(accent).padding(.leading,45)
+        case 16,18,28: Image(systemName:"diamond.fill").font(.system(size:35)).foregroundStyle(accent).padding(.leading,35)
+        case 14,17,21,22,24,27,31: Rectangle().fill(accent).frame(width: g.design == 17 ? 4 : 15)
         case 0,1: Rectangle().fill(accent).frame(width: 12)
         case 2,7:
             Image(systemName: g.design == 7 ? "text.line.first.and.arrowtriangle.forward" : "info.circle.fill")
@@ -241,6 +296,7 @@ struct TitleGraphic: View {
 }
 
 struct GraphicView: View {
+    @Environment(\.exportingProgram) var export
     let g: Graphic
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var store: ConfigStore
@@ -249,15 +305,17 @@ struct GraphicView: View {
         switch g.kind {
         case .box: Color(studioHex: g.accent)
         case .text, .lower: TitleGraphic(g: g)
-        case .web: if let file = g.file { WebGraphic(url: file).id(file).allowsHitTesting(false) }
+        case .web: if let file = g.file { OutputPage(url:file) }
         case .media:
-            if let camera = ptz.cameras.first(where: { $0.id == g.source }),
+            if let spec = Shelf.shared.layout.feeds.first(where: { $0.id == g.source }) {
+                InputPicture(spec)
+            } else if let camera = ptz.cameras.first(where: { $0.id == g.source }),
                let picture = CameraPicture.of(camera, store, role: .monitor) {
                 CleanCamera(picture: picture, graphic: g).id(camera)
             } else if let clip = bus.clips.first(where: { $0.id == g.source }) {
                 if let image = clip.image { KeyedStill(image: image, graphic: g).id(clip.id) }
                 else if let player = clip.player {
-                    if g.key == .off { ClipLayer(player: player, stretch: !g.aspect) }
+                    if export { ExportVideo(player:player,g:g) } else if g.key == .off { ClipLayer(player: player, stretch: !g.aspect) }
                     else { KeyedMovie(player: player, graphic: g).id(clip.id) }
                 }
             }
@@ -301,13 +359,17 @@ struct ScenePicture: View {
     }
 }
 struct OnAirGraphics: View {
+    @Environment(\.exportingProgram) var export
     @ObservedObject var art = Artwork.shared
     var body: some View {
         StageSurface {
             ForEach(0..<4, id: \.self) { i in
-                if let layer = art.onAir[i] {
+                if export {
+                    if let layer = art.onAir[i] { ExportOverlay(g:layer,leaving:nil) }
+                    else if let old = art.retiring[i] { ExportOverlay(g:old.0,leaving:old.1) }
+                } else if let layer = art.onAir[i] {
                     GraphicView(g: layer).offset(x: layer.x*1920, y: layer.y*1080)
-                        .id(layer.id).transition(.asymmetric(insertion: layer.enter.animation, removal: layer.leave.animation))
+                        .id(layer.start).transition(.asymmetric(insertion: layer.enter.animation, removal: layer.leave.animation))
                         .zIndex(Double(i+1))
                 }
             }

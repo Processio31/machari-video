@@ -119,7 +119,7 @@ struct GraphicInspector: View {
             }
             value("Animation · s", $g.speed, 0...5)
             value("Attente · s", $g.wait, 0...30)
-            value("Affichage · s", $g.duration, 0...120)
+            TimingControl(g:$g)
             Text("0 s d’affichage = maintien à l’antenne").font(.caption)
         }
     }

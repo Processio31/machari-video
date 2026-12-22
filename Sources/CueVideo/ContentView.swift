@@ -9,6 +9,7 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
+            if booth.macStudio && booth.view == .operate { BroadcastBar() }
             Rectangle().fill(T.line).frame(height: 1)
             if booth.view == .engineer {
                 // Reachable before the switcher is found too: Setup is where its address goes.

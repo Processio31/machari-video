@@ -12,7 +12,7 @@ final class StreamAudio {
     var report: (String) -> Void = { _ in }
     init?(address: String, queue: PCMQueue) {
         guard let u = URLComponents(string: address), let scheme = u.scheme?.lowercased(),
-              ["http", "https", "rtsp"].contains(scheme), u.host != nil,
+              ["http", "https", "rtsp","rtmp","rtmps","srt"].contains(scheme), u.host != nil,
               u.user == nil, u.password == nil, u.query == nil,
               let path = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"].first(where: {
                   FileManager.default.isExecutableFile(atPath: $0)
@@ -24,7 +24,7 @@ final class StreamAudio {
     func start() {
         let p = Process(), pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: executable)
-        var args = ["-nostdin", "-loglevel", "error", "-protocol_whitelist", "rtsp,http,https,tcp,tls,rtp,udp,crypto", "-rw_timeout", "5000000"]
+        var args = ["-nostdin", "-loglevel", "error", "-protocol_whitelist", "rtsp,http,https,tcp,tls,rtp,udp,crypto,rtmp,rtmps,srt,ffrtmphttp", "-rw_timeout", "5000000"]
         if address.lowercased().hasPrefix("rtsp:") { args += ["-rtsp_transport", "tcp", "-timeout", "5000000"] }
         p.arguments = args + ["-i", address, "-map", "0:a:0", "-vn", "-ar", "48000", "-ac", "2", "-f", "f32le", "pipe:1"]
         p.standardOutput = pipe
@@ -98,6 +98,10 @@ final class AudioDesk: ObservableObject {
     func detach(_ id: String) {
         stop(id)
         tracks.removeAll { $0.id == id }
+    }
+    func outputQueues(_ queues: [PCMQueue]) {
+        if !queues.isEmpty { ensureOutput() }
+        render.outputQueues(queues)
     }
     func ensureOutput() {
         guard output == nil else { return }

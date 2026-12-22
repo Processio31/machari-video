@@ -81,6 +81,7 @@ final class TransitionRun: ObservableObject {
 }
 
 struct TransitionPicture: View {
+    @Environment(\.exportingProgram) var export
     @ObservedObject var run: TransitionRun
     var body: some View {
         GeometryReader { geo in
@@ -114,7 +115,7 @@ struct TransitionPicture: View {
                     }
                 case .stinger:
                     if p < e.switchPoint { a } else { b }
-                    if let player = run.player { ClipLayer(player: player) }
+                    if let player = run.player { if export { ExportVideo(player:player) } else { ClipLayer(player:player) } }
                 }
             }.frame(width: geo.size.width, height: geo.size.height).clipped()
         }

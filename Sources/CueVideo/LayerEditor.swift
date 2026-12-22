@@ -12,11 +12,12 @@ struct StudioDock: View {
     @ObservedObject var bus = StudioBus.shared
     @ObservedObject var art = Artwork.shared
     @EnvironmentObject var ptz: PTZController
-    @State private var section = 0
+    @AppStorage("studio.section") private var section = 0
+    @State private var stars = false
     @State private var target: EditorTarget?
     @State private var channel = 0
     let library: AnyView
-    var sources: [StudioInput] { ptz.cameras.map(StudioInput.camera) + bus.clips.map(StudioInput.clip) }
+    var sources: [StudioInput] { ptz.cameras.map(StudioInput.camera) + bus.clips.map(StudioInput.clip) + Shelf.shared.inputs }
     var body: some View {
         VStack(spacing: 6) {
             HStack {
@@ -27,6 +28,7 @@ struct StudioDock: View {
                 ForEach(0..<4, id: \.self) { i in channelButton(i) }
                 ProjectMenu()
             }
+            TimedChannels()
             switch section {
             case 1: sceneList
             case 2: titles
@@ -104,28 +106,15 @@ struct StudioDock: View {
                     }
                 }.fixedSize()
                 Spacer()
+                Toggle("Favoris",isOn:$stars).toggleStyle(.button)
                 Picker("Canal", selection: $channel) {
                     ForEach(0..<4,id: \.self) { Text("O\($0+1)").tag($0) }
                 }.pickerStyle(.segmented).frame(width: 225)
             }
             ScrollView {
                 LazyVStack {
-                    ForEach(art.titles) { g in
-                        HStack {
-                            Circle().fill(Color(studioHex: g.accent)).frame(width: 9)
-                            VStack(alignment: .leading) {
-                                Text(g.name).bold()
-                                Text(g.title + "  " + g.subtitle).font(.caption).foregroundStyle(.secondary)
-                            }.lineLimit(1)
-                            Spacer()
-                            Button("Éditer") { target = EditorTarget(scene: Composition(layers: [g]), title: true) }
-                            Button("Affecter") { art.slots[channel] = g }
-                            Button("Diffuser O\(channel+1)") { art.slots[channel] = g; art.show(channel,g) }
-                                .buttonStyle(.borderedProminent).tint(.red)
-                        }.padding(7).background(T.surfaceRaised).contextMenu {
-                            Button("Dupliquer") { art.titles.insert(g.copy(), at: 0) }
-                            Button("Supprimer",role: .destructive) { art.titles.removeAll { $0.id == g.id } }
-                        }
+                    ForEach(art.titles.filter { !stars || art.favorites.contains($0.id) }) { g in
+                        TitleRow(g:g,channel:channel) { target = EditorTarget(scene:Composition(layers:[g]),title:true) }
                     }
                 }
             }
@@ -144,7 +133,7 @@ struct LayerEditor: View {
     @ObservedObject var bus = StudioBus.shared
     @EnvironmentObject var ptz: PTZController
     @Environment(\.dismiss) var dismiss
-    var sources: [StudioInput] { ptz.cameras.map(StudioInput.camera) + bus.clips.map(StudioInput.clip) }
+    var sources: [StudioInput] { ptz.cameras.map(StudioInput.camera) + bus.clips.map(StudioInput.clip) + Shelf.shared.inputs }
 
     init(target: EditorTarget) {
         self.target = target
@@ -169,6 +158,7 @@ struct LayerEditor: View {
                         guard var layer = scene.layers.first else { return }
                         layer.start = art.onAir[i]?.start ?? Date()
                         art.onAir[i] = layer
+                        art.schedule(i,seconds:layer.duration)
                         art.slots[i] = layer
                         bus.syncPlayers()
                     }.tint(.red)
@@ -192,6 +182,7 @@ struct LayerEditor: View {
     }
     func save() {
         if target.title, let g = scene.layers.first {
+            if art.preview?.id == g.id { art.preview = g }
             if let i = target.slot { art.slots[i] = g }
             else if let index = art.titles.firstIndex(where: { $0.id == g.id }) { art.titles[index] = g }
             else { art.titles.insert(g, at: 0) }

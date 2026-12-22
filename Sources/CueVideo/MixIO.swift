@@ -33,6 +33,12 @@ final class MixRender {
     private var sum = [Stereo](repeating: .zero, count: 8192)
     private var phones = [Stereo](repeating: .zero, count: 8192)
     let monitor = PCMQueue()
+    private var outputs: [PCMQueue] = []
+    func outputQueues(_ queues: [PCMQueue]) {
+        lock.lock()
+        outputs = queues
+        lock.unlock()
+    }
     func update(_ next: [Route]) {
         lock.lock()
         routes = next
@@ -45,6 +51,7 @@ final class MixRender {
             return
         }
         let current = routes
+        let sinks = outputs
         lock.unlock()
         for i in 0..<n { sum[i] = .zero; phones[i] = .zero }
         for r in current where r.config.kind != "main" {
@@ -70,6 +77,7 @@ final class MixRender {
             if main.config.cue && main.enabled { phones[i] += v }
         }
         main.lane.record()
+        for output in sinks { output.put(n) { Stereo(left[$0],right[$0]) } }
         monitor.put(n) { self.phones[$0] }
     }
 }

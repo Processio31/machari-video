@@ -154,7 +154,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         booth.store.attach(booth)
         ProjectStore.shared.start()
         #if DEBUG
-        if let file = env["CUEVIDEO_STUDIO_FIXTURE"] { StudioChecks.preview(file) }
+        if let file = env["CUEVIDEO_STUDIO_FIXTURE"] {
+            StudioChecks.preview(file)
+            if env["CUEVIDEO_PROGRAM_TEST"] == "1" { Task { await StudioChecks.programTest() };return }
+        }
         #endif
         AutoTracker.shared.attach()
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
@@ -178,7 +181,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// move Claude started), then waits a moment for the stops to reach the cameras. A Canon
     /// camera keeps turning at the last speed it was given until it's told to stop.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let output = Broadcast.shared
+        let yt = YouTubeDesk.shared
+        if yt.busy || (output.stream.active && yt.current != nil) {
+            let alert = NSAlert()
+            alert.messageText = "Attendez la fin de l’opération YouTube et arrêtez le direct avant de quitter."
+            alert.runModal()
+            return .terminateCancel
+        }
+        if output.stream.active {
+            let alert = NSAlert()
+            alert.messageText = "Arrêter le direct et quitter ?"
+            alert.addButton(withTitle:"Annuler")
+            alert.addButton(withTitle:"Arrêter et quitter")
+            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        }
+        output.stream.stop()
+        output.record.stop()
         ProjectStore.shared.save()
+        InputHub.shared.reset()
         AudioDesk.shared.stopInputs()
         AutoTracker.shared.stopAll()
         Booth.shared.ptz.stopAllManual()
@@ -204,7 +225,7 @@ struct CueVideoApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
         Window("Machari • Sortie programme", id: "program") {
-            ProgramWindow().booth().background(Color.black).ignoresSafeArea()
+            ProgramWindow().booth().background(ProgramAnchor()).background(Color.black).ignoresSafeArea()
         }.defaultSize(width: 960, height: 540)
         .windowStyle(.hiddenTitleBar)
     }
