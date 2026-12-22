@@ -36,7 +36,7 @@ final class ControlServer {
             l.start(queue: queue)
             listener = l
         } catch {
-            print("Churchfront Video control server didn't start: \(error)")
+            print("Machari Broadcast control server didn't start: \(error)")
         }
     }
 

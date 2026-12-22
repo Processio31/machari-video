@@ -1,6 +1,6 @@
 # Security
 
-Churchfront Video runs on the production Mac in a church's booth, on the same network as its
+Machari Broadcast runs on the production Mac in a church's booth, on the same network as its
 switcher and cameras. This page says what the app exposes, how changes are checked before they
 ship, and how to tell us about a problem.
 
