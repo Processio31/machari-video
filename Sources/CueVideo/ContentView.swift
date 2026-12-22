@@ -14,6 +14,8 @@ struct ContentView: View {
                 // Reachable before the switcher is found too: Setup is where its address goes.
                 EngineerView()
                     .overlay(alignment: .top) { VStack(spacing: 0) { LinkBanner(); ConfigBanner() } }
+            } else if booth.macStudio {
+                MacStudio()
             } else if booth.connectedOnce || atem.link == .online {
                 VolunteerView()
                     .overlay(alignment: .top) { VStack(spacing: 0) { LinkBanner(); ConfigBanner() } }
@@ -54,7 +56,13 @@ struct TopBar: View {
             Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26).padding(.leading, 68)
                 .help("Machari Broadcast")
             PageTabs()
-            LinkPill()
+            if booth.view == .operate {
+                Picker("Régie", selection: $booth.macStudio) {
+                    Text("Mac").tag(true)
+                    Text("ATEM").tag(false)
+                }.labelsHidden().pickerStyle(.segmented).frame(width: 116)
+            }
+            if !booth.macStudio || booth.view != .operate { LinkPill() }
             let down = ptz.cameras.filter { !$0.host.isEmpty && !ptz.online.contains($0.id) }
             let waiting = ptz.cameras.filter { ptz.online.contains($0.id) && !ptz.hasControl($0) }
             let problem = (down.isEmpty ? [] : ["\(down.map(\.name).joined(separator: ", ")) not answering"])
@@ -63,17 +71,17 @@ struct TopBar: View {
                 Text(problem.joined(separator: " · ")).font(.sans(12, .semibold)).foregroundStyle(T.warning).lineLimit(1)
                     .help("Canon cameras take commands from one controller at a time. A logged-in session, like the camera's own web page, outranks Machari Broadcast.")
             }
-            if atem.state.ftbBlack[booth.me] ?? false {
+            if (!booth.macStudio || booth.view != .operate) && atem.state.ftbBlack[booth.me] == true {
                 Text("Faded to black").font(.sans(12, .bold)).foregroundStyle(T.warning).lineLimit(1)
             }
             Spacer(minLength: T.s2)
-            TopMonitors()
-            if atem.state.hasRecording {
+            if booth.view != .operate || !booth.macStudio { TopMonitors() }
+            if (!booth.macStudio || booth.view != .operate) && atem.state.hasRecording {
                 StatusButton(title: atem.state.recording ? "Recording" : "Record", on: atem.state.recording, color: T.program) {
                     atem.setRecording(!atem.state.recording)
                 }
             }
-            if atem.state.hasStreaming { StatusButton(title: atem.state.streaming ? "Streaming" : (atem.state.streamConnecting ? "Connecting" : "Stream"),
+            if (!booth.macStudio || booth.view != .operate) && atem.state.hasStreaming { StatusButton(title: atem.state.streaming ? "Streaming" : (atem.state.streamConnecting ? "Connecting" : "Stream"),
                          on: atem.state.streaming || atem.state.streamConnecting, color: atem.state.streaming ? T.program : T.warning) {
                 atem.setStreaming(!(atem.state.streaming || atem.state.streamConnecting))
             } }
@@ -91,7 +99,7 @@ struct PageTabs: View {
     var body: some View {
         // Tabs in the CueScreens manner: caps labels, the one you're on in accent with a line under it.
         HStack(spacing: T.s4) {
-            tab("Operate", "slider.horizontal.3", "The booth screen: pick, frame, take (⌘1)", on: booth.view == .operate) { booth.view = .operate }
+            tab("Studio", "slider.horizontal.3", "The booth screen: pick, frame, take (⌘1)", on: booth.view == .operate) { booth.view = .operate }
             ForEach(EngineerSection.allCases) { s in
                 tab(s.title, s.icon, s.note + ". Space, Return and the number keys do nothing here, so they can't cut or fade.",
                     on: booth.view == .engineer && booth.section == s) { booth.show(s) }

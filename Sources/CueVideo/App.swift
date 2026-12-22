@@ -13,6 +13,7 @@ final class Booth: ObservableObject {
     @Published var followPreview = UserDefaults.standard.object(forKey: "followPreview") as? Bool ?? true {
         didSet { UserDefaults.standard.set(followPreview, forKey: "followPreview") }
     }
+    @Published var macStudio = true { didSet { ptz.stopAllManual() } }
     @Published var me = 0
     @Published var showSettings = false
     /// Which view the main window shows. It always opens on Operator. Leaving Operator lets
@@ -62,6 +63,12 @@ final class Booth: ObservableObject {
         }
         if let r = w.firstResponder, r is NSTextView { return false }
         if e.modifierFlags.contains(.command) { return false }
+        if macStudio {
+            guard down, !e.isARepeat, e.modifierFlags.intersection([.control, .option, .shift]).isEmpty else { return false }
+            guard e.keyCode == 49 || e.keyCode == 36 else { return false }
+            StudioBus.shared.take(fade: e.keyCode == 36)
+            return true
+        }
         let arrows: [UInt16: (Double, Double)] = [123: (-0.6, 0), 124: (0.6, 0), 125: (0, -0.6), 126: (0, 0.6)]
         if let a = arrows[e.keyCode] {
             // Only the camera on Next moves, as with the joystick.
@@ -180,6 +187,10 @@ struct CueVideoApp: App {
         .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
+        Window("Machari • Sortie programme", id: "program") {
+            ProgramPicture().booth().background(Color.black).ignoresSafeArea()
+        }.defaultSize(width: 960, height: 540)
+        .windowStyle(.hiddenTitleBar)
     }
 }
 
@@ -217,7 +228,7 @@ struct BoothCommands: Commands {
                 }
             }
             }
-            .disabled(booth.view != .operate)
+            .disabled(booth.macStudio || booth.view != .operate)
         }
         CommandMenu("Camera") {
             Group {
@@ -237,7 +248,7 @@ struct BoothCommands: Commands {
             Button("Focus the Camera on Next") { if let c = booth.cameraOnNext { booth.ptz.focusOnce(camera: c.id) } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             }
-            .disabled(booth.view != .operate)
+            .disabled(booth.macStudio || booth.view != .operate)
         }
     }
 }

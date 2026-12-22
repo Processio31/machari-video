@@ -1,7 +1,14 @@
 # Machari Broadcast
 
-A simple ATEM control surface for church booths, with PTZ camera control and live
-camera previews. Native macOS 14+, SwiftUI.
+## Régie Mac · macOS 14 et versions ultérieures
+
+1. Dans **Studio → Mac**, clique sur **Configurer les PTZ** pour définir les caméras et leur vidéo (RTSP, NDI ou Canon). Une adresse de contrôle PTZ seule ne fournit pas nécessairement d'image. Vérifie le flux principal et le sous-flux RTSP.
+2. **Importer** ajoute des images et vidéos à la session. Un clic sur une vignette prépare la source à gauche. **Espace** coupe vers cette source, **Entrée** lance un fondu de 0,5 s. Le bouton **Noir** laisse la musique indépendante.
+3. **Sortie** ouvre la fenêtre programme sans commandes. Utilise un bureau macOS étendu, déplace cette fenêtre vers le projecteur et passe-la en plein écran avec le bouton vert. La fermeture de cette fenêtre ne coupe pas le son.
+4. Le mixeur contrôle le son des vidéos en direct et une piste musicale locale sur la sortie audio macOS. Il ne capture ni microphones ni audio réseau des caméras. Les médias doivent être rechargés après redémarrage.
+5. Le sélecteur **ATEM** donne accès à la régie matérielle existante. Il ne transfère pas la sortie Mac au mélangeur et ne coupe pas le programme Mac. Pour récupérer ce programme sur le mélangeur, raccorder une sortie vidéo du Mac à une entrée du mélangeur.
+
+## Architecture
 
 - `Sources/CueATEM`: the shared engine. `ATEM.swift` speaks the ATEM network
   protocol (UDP 9910) with two-way state; `PTZ.swift` drives Canon cameras over
