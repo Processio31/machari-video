@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import AppKit
 import CueATEM
@@ -37,7 +38,7 @@ final class Booth: ObservableObject {
         return ptz.cameras.first { $0.atemInput == next && !$0.host.isEmpty }
     }
     private var heldArrows: Set<UInt16> = []
-    /// The title of the volunteer's window (the WindowGroup in CueVideoApp).
+    /// The title of the volunteer's window (the primary window in CueVideoApp).
     static let mainWindowTitle = "Machari Broadcast"
 
     /// Lets go of any arrow keys being held and stops that camera. Used when the key release
@@ -64,6 +65,7 @@ final class Booth: ObservableObject {
         if let r = w.firstResponder, r is NSTextView { return false }
         if e.modifierFlags.contains(.command) { return false }
         if macStudio {
+            if Suite.shared.keyboardActive {return false}
             guard down, !e.isARepeat, e.modifierFlags.intersection([.control, .option, .shift]).isEmpty else { return false }
             let studio = StudioBus.shared
             if let key = e.charactersIgnoringModifiers?.lowercased(), let style = studio.fx.favorites[key] {
@@ -137,6 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if (n.object as? NSWindow)?.title == Booth.mainWindowTitle { booth.releaseArrows() }
         }
         let env = ProcessInfo.processInfo.environment
+        connectSuite()
         #if DEBUG
         if let folder = env["MACHARI_TEST_ROOM"] {ProductionHost.shared.integration(URL(fileURLWithPath:folder));return}
         if env["CUEVIDEO_STUDIO_CHECK"] == "1" { StudioChecks.run(); return }
@@ -219,17 +222,22 @@ struct CueVideoApp: App {
     init() { Fonts.register() }
 
     var body: some Scene {
-        WindowGroup(Booth.mainWindowTitle) {
-            ContentView()
+        Window(Booth.mainWindowTitle,id:"studio") {
+            Group {
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["CUEVIDEO_STUDIO_CHECK"] == "1" {
+                    Color.black
+                } else { ContentView() }
+                #else
+                ContentView()
+                #endif
+            }
                 .booth()
                 .frame(minWidth: 1100, minHeight: 720)
         }
         .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
         .commands { BoothCommands() }
-        Window("Productions",id:"productions") {
-            ProductionPanel().frame(minWidth:730,minHeight:540)
-        }
         Window("Machari • Sortie programme", id: "program") {
             ProgramWindow().booth().background(ProgramAnchor()).background(Color.black).ignoresSafeArea()
         }.defaultSize(width: 960, height: 540)
@@ -246,8 +254,9 @@ struct BoothCommands: Commands {
     @ObservedObject private var cast = StageCast.shared
 
     var body: some Commands {
+        CommandMenu("Affichage") { WorkspaceMenu() }
         CommandMenu("Productions") {
-            Button("Gérer les productions…") { open(id:"productions") }
+            Button("Gérer les productions…") { booth.view = .production; open(id:"studio") }
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { booth.show(.setup) }.keyboardShortcut(",")

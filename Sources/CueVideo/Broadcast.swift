@@ -188,12 +188,14 @@ struct BroadcastBar: View {
     @ObservedObject var model = Broadcast.shared
     @ObservedObject var live = Broadcast.shared.stream
     @ObservedObject var rec = Broadcast.shared.record
-    @Environment(\.openWindow) var open
+    let open:OpenWindowAction
+    let recording:Bool
     @State private var stop = false
     var body: some View {
         HStack(spacing:8) {
             Button { model.panel = true } label: { Image(systemName:"antenna.radiowaves.left.and.right") }
                 .help("Diffusion en direct et enregistrement")
+            if !recording {
             Button("Préparer un direct") { yt.panel = true }
             if yt.managed {
                 YouTubeStatus()
@@ -204,22 +206,24 @@ struct BroadcastBar: View {
             Button(live.active ? "Arrêter le direct" : "Démarrer le direct") {
                 if live.active { stop = true } else if yt.managed { yt.start(open) } else { model.startStream(open) }
             }.buttonStyle(.borderedProminent).disabled(yt.busy).tint(live.active ? Color.red : Color.blue)
+            } else {
+            Button { Booth.shared.view = .production } label: { Text("ISO / WAV") }
             Button { if rec.active { rec.stop() } else { model.startRecord(open) } } label: {
                 Label(rec.active ? "Stop REC" : "REC",systemImage:rec.active ? "stop.fill":"circle.fill")
                     .foregroundStyle(rec.active ? Color.red : .primary)
             }
+            }
             if live.active || rec.active || !live.message.isEmpty || !rec.message.isEmpty {
                 VStack(alignment:.leading,spacing:2) {
-                    if live.active || !live.message.isEmpty { JobReadout(job:live) }
-                    if rec.active || !rec.message.isEmpty { JobReadout(job:rec) }
+                    if !recording && (live.active || !live.message.isEmpty) { JobReadout(job:live) }
+                    if recording && (rec.active || !rec.message.isEmpty) { JobReadout(job:rec) }
                 }
             }
             Spacer(minLength:0)
-            StudioVitals()
+            if !recording { StudioVitals() }
         }.font(.system(size:11,weight:.medium)).controlSize(.small).padding(.horizontal,12).frame(height:34)
         .background(T.surface)
-        .sheet(isPresented:$yt.panel) { YouTubePanel() }
-        .sheet(isPresented:$model.panel) { PublishPanel() }
+
         .confirmationDialog("Arrêter l’envoi du programme ?",isPresented:$stop) {
             Button("Arrêter le direct",role:.destructive) { if yt.current != nil { yt.stop() } else { live.stop() } }
             Button("Annuler",role:.cancel) {}

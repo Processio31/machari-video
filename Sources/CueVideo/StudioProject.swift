@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import Combine
 import AVFoundation
@@ -22,6 +23,8 @@ struct StudioProject: Codable {
     var height: Int
     var favorites: Set<UUID>?
     var shelf: ShelfLayout?
+    var suite:Data?
+    var portable:[String:String]?
 
     static func snapshot() -> Self {
         let config = Booth.shared.store.config
@@ -110,7 +113,8 @@ final class ProjectStore: ObservableObject {
         catch { note = "Échec de sauvegarde · vérifier les sources et les URL sans identifiants." }
     }
     func write(_ url: URL) throws {
-        let project = StudioProject.snapshot()
+        var project = StudioProject.snapshot()
+        if url != path {project.suite = try Suite.shared.archive()}
         try project.validate()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted,.sortedKeys]
@@ -119,7 +123,8 @@ final class ProjectStore: ObservableObject {
         try bytes.write(to: url, options: .atomic)
     }
     func restore(_ url: URL, includeCameras: Bool) throws {
-        let p = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: url))
+        var p = try JSONDecoder().decode(StudioProject.self, from: Data(contentsOf: url))
+        try p.resolve(in:url.deletingLastPathComponent())
         try p.validate()
         let bus = StudioBus.shared, art = Artwork.shared, audio = AudioDesk.shared
         guard bus.live == nil, !bus.fading, bus.rehearsal == nil else { throw CocoaError(.userCancelled) }
@@ -127,6 +132,7 @@ final class ProjectStore: ObservableObject {
         let missing = p.media.filter { asset in !clips.contains { $0.id == asset.id } }
         let musicMissing = p.music.map { !FileManager.default.fileExists(atPath: $0.path) } ?? false
         if includeCameras && (!missing.isEmpty || musicMissing) { throw CocoaError(.fileReadNoSuchFile) }
+        if includeCameras,let suite = p.suite {try Suite.shared.restore(suite)}
         InputHub.shared.reset()
         audio.stopInputs()
         bus.music.pause()
@@ -189,6 +195,7 @@ struct ProjectMenu: View {
     @ObservedObject var profile = VideoProfile.shared
     var body: some View {
         Menu {
+            Button("Copier avec les médias…"){store.exportFolder()}
             Button("Exporter la configuration…") { store.choose(importing: false) }
             Button("Importer au noir…") { store.choose(importing: true) }.disabled(bus.live != nil || bus.fading)
             Divider()

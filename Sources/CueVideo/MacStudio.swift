@@ -1,46 +1,47 @@
+import MachariSuite
 import SwiftUI
 import AVFoundation
 import CueATEM
 
 struct MacStudio: View {
+    @ObservedObject var bus = StudioBus.shared
+    @ObservedObject var yt = YouTubeDesk.shared
+    @ObservedObject var model = Broadcast.shared
+    var body: some View {
+        WorkspaceCanvas()
+        .sheet(isPresented:$yt.panel) { YouTubePanel() }
+        .sheet(isPresented:$model.panel) { PublishPanel() }
+        .alert("Machari Broadcast", isPresented: Binding(get: { bus.error != nil }, set: { _ in bus.error = nil })) {
+            Button("OK") { bus.error = nil }
+        } message: { Text(bus.error ?? "") }
+    }
+}
+
+struct StudioModule:View {
+    let key:Module
+    let openWindow:OpenWindowAction
     @ObservedObject var art = Artwork.shared
     @ObservedObject var bus = StudioBus.shared
     @EnvironmentObject var booth: Booth
     @EnvironmentObject var ptz: PTZController
-    @Environment(\.openWindow) private var openWindow
+
     private let previewColor = Color(red: 0.24, green: 0.84, blue: 0.47)
     private let liveColor = Color(red: 1, green: 0.27, blue: 0.34)
-    @AppStorage("studio.wide") private var wide = false
-    @AppStorage("studio.split") private var split = 0.53
-    @State private var splitStart: CGFloat?
     @ObservedObject var shelf = Shelf.shared
-
+    @ObservedObject var workspace = StudioWorkspace.shared
     var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    monitor(false)
-                    transitions
-                    monitor(true)
-                }
-                .frame(height: max(285,min(geo.size.height * split,geo.size.height-228)))
-                Capsule().fill(T.lineStrong).frame(width:76,height:4)
-                    .frame(maxWidth:.infinity).frame(height:14).contentShape(Rectangle())
-                    .gesture(DragGesture(coordinateSpace:.global).onChanged { v in
-                        if splitStart == nil { splitStart = split }
-                        split = min(0.74,max(0.31,(splitStart ?? split)+v.translation.height/geo.size.height))
-                    }.onEnded { _ in splitStart = nil })
-                HSplitView {
-                    if !wide { StudioDock(library: AnyView(SourceShelf())).frame(minWidth: 580) }
-                    mixer.frame(minWidth: 340, idealWidth: 370)
-                }
-            }.padding(12)
+        switch key {
+        case .text:LiveTextPanel()
+        case .rundown:RundownPanel()
+        case .preview,.program:monitor(key == .program)
+        case .effects:ScrollView([.horizontal,.vertical]) { transitions }.fixedSize(horizontal:false,vertical:false)
+        case .ptz: joystick
+        case .mixer:mixer
+        case .stream,.record: ScrollView(.horizontal) { BroadcastBar(open:openWindow,recording:key == .record) }
+        case .sources,.scenes,.titles:
+            StudioDock(section:key == .sources ? 0:key == .scenes ? 1:2).padding(5)
+        default: if let i = Module.channels.firstIndex(of:key) {StudioDock(section:i+3)}
         }
-        .background(Color(red: 0.045, green: 0.06, blue: 0.085))
-        .foregroundStyle(.white)
-        .alert("Machari Broadcast", isPresented: Binding(get: { bus.error != nil }, set: { _ in bus.error = nil })) {
-            Button("OK") { bus.error = nil }
-        } message: { Text(bus.error ?? "") }
     }
 
     private func monitor(_ live: Bool) -> some View {
@@ -61,7 +62,7 @@ struct MacStudio: View {
                           systemImage: live ? "display" : "square.grid.2x2")
                         .foregroundStyle(.secondary).font(.sans(14, .medium))
                 }
-                if !live { PreviewGraphic() }
+                if !live { PreviewGraphic(); TextOutput(rehearsal:true) }
             }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(Rectangle().strokeBorder(color, lineWidth: 2))
@@ -74,20 +75,23 @@ struct MacStudio: View {
             Button { openWindow(id: "program") } label: {
                 Label("Sortie", systemImage: "display.2").frame(width: 96, height: 28)
             }.help("Déplacer la fenêtre programme sur le second écran et passer en plein écran.")
+        }.frame(width:120)
+    }
+
+    @ViewBuilder private var joystick:some View {
             if case .camera(let c) = bus.preview, !(bus.live?.visible.contains(c.id) ?? false) && !art.onAir.contains(where: { $0?.source == c.id }) && !bus.fading {
                 HStack {
                     Joystick { x, y in ptz.drive(x: x, y: y, camera: c.id) }
                         onEnd: { ptz.stopDrive(camera: c.id) }.frame(width: 74, height: 74)
                     ZoomRocker { ptz.zoom($0, camera: c.id) }.frame(width: 32, height: 82)
                 }.id(c.id).onDisappear { ptz.stopDrive(camera: c.id); ptz.zoom(0, camera: c.id) }
-            }
-        }.frame(width: 120)
+            } else {Text("Choisir une caméra hors antenne en prévisualisation").font(.caption).padding(6)}
     }
 
     private var mixer: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                MixerRack(expanded: $wide)
+                MixerRack(expanded: $workspace.layout.vertical)
                 if let player = bus.live?.player { HStack { Text("Vidéo"); transport(player) } }
                 Button(bus.musicName.isEmpty ? "Charger un fichier audio…" : bus.musicName) {
                     bus.load(audio: true)

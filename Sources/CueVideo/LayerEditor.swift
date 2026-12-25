@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import CueATEM
 
@@ -9,30 +10,40 @@ struct EditorTarget: Identifiable {
 }
 
 struct StudioDock: View {
+    @ObservedObject var suite = Suite.shared
     @ObservedObject var bus = StudioBus.shared
     @ObservedObject var art = Artwork.shared
     @EnvironmentObject var ptz: PTZController
-    @AppStorage("studio.section") private var section = 0
+    let section:Int
     @State private var stars = false
     @State private var target: EditorTarget?
     @State private var channel = 0
-    let library: AnyView
+
     var sources: [StudioInput] { ptz.cameras.map(StudioInput.camera) + bus.clips.map(StudioInput.clip) + Shelf.shared.inputs }
     var body: some View {
         VStack(spacing: 6) {
-            HStack {
-                Picker("Bibliothèque", selection: $section) {
-                    Text("Sources").tag(0); Text("Scènes").tag(1); Text("Habillages").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 288)
-                Spacer()
-                ForEach(0..<4, id: \.self) { i in channelButton(i) }
-                ProjectMenu()
+            if section < 3 {
+                HStack {
+                    ProjectMenu()
+                    Spacer()
+                    ForEach(0..<4, id: \.self) { i in channelButton(i) }
+                }
+                TimedChannels()
+            } else {
+                let i = section-3
+                ScrollView(.horizontal) {
+                    HStack {
+                        channelButton(i)
+                        Button(art.slots[i]?.name ?? "Configurer") { assign(i,art.slots[i] ?? Graphic.titleStyle(1)) }
+                        TimedChannels(only:i)
+                    }
+                }
             }
-            TimedChannels()
             switch section {
             case 1: sceneList
             case 2: titles
-            default: library
+            case 0: SourceShelf()
+            default: EmptyView()
             }
         }.frame(maxHeight: .infinity, alignment: .top)
         .sheet(item: $target) { item in LayerEditor(target: item) }
@@ -75,7 +86,7 @@ struct StudioDock: View {
             }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 165))]) {
-                    ForEach(art.scenes) { scene in
+                    ForEach(art.scenes.filter{suite.accepts($0.id.uuidString)}) { scene in
                         VStack {
                             Button { if !bus.fading { bus.preview = .scene(scene) } } label: {
                                 Color.black.aspectRatio(16/9,contentMode: .fit).overlay { ScenePicture(scene: scene) }
@@ -113,7 +124,7 @@ struct StudioDock: View {
             }
             ScrollView {
                 LazyVStack {
-                    ForEach(art.titles.filter { !stars || art.favorites.contains($0.id) }) { g in
+                    ForEach(art.titles.filter { suite.accepts("title/"+$0.id.uuidString) && (!stars || art.favorites.contains($0.id)) }) { g in
                         TitleRow(g:g,channel:channel) { target = EditorTarget(scene:Composition(layers:[g]),title:true) }
                     }
                 }

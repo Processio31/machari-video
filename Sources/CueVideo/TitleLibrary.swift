@@ -173,10 +173,11 @@ struct TitleRow: View {
     }
 }
 struct TimedChannels: View {
+    var only:Int? = nil
     @ObservedObject var art = Artwork.shared
     var body: some View {
         ForEach(0..<4,id:\.self) { i in
-            if let g = art.onAir[i] {
+            if (only == nil || only == i), let g = art.onAir[i] {
                 HStack {
                     Text("O\(i+1) · \(g.name)").lineLimit(1).foregroundStyle(.red)
                     Spacer()

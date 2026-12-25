@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import CueATEM
 import CoreImage
@@ -36,7 +37,7 @@ private final class ProductionPipe {
 
 @MainActor final class ProductionHost:ObservableObject {
     static let shared = ProductionHost()
-    static let standard = ["Administrateur","Réalisateur","Habillage","Son","Enregistrement","Observateur"]
+    static let standard = ["Administrateur","Réalisateur","Habillage","Son","Enregistrement","Observateur","Live Text","Régisseur général"]
     @Published var productions = (try? JSONDecoder().decode([Production].self,from:UserDefaults.standard.data(forKey:"machari.productions") ?? Data())) ?? [Production()] {
         didSet {if !testing {UserDefaults.standard.set(try? JSONEncoder().encode(productions),forKey:"machari.productions")}}
     }
@@ -54,15 +55,20 @@ private final class ProductionPipe {
     @Published var stats = ""
     @Published var worker:YMap = [:]
     @Published var relayID = ""
+    private var wavStart:Date?
+    private var freeGB:Double?
+    private var networkMbps:Double?
     @Published var wav = false
     @Published var mode = "post"
     @Published var bits = 24
     @Published var excluded = Set<String>()
     @Published var fps = 3
+    private var discovery:NetService?
     private var process:Process?
     private var pipe:ProductionPipe?
     private var timer:Timer?
     private var opener:OpenWindowAction?
+    private var tileIndex = 0
     private var lastFrame = 0.0
     private let audio = ProductionAudio()
     private let monitor = PCMQueue()
@@ -70,6 +76,7 @@ private final class ProductionPipe {
     private var sampled = Date()
     private var perf = ""
     private let bus = StudioBus.shared
+    private let graphics = OperatorGraphics()
     private let art = Artwork.shared
     private let desk = AudioDesk.shared
     private let output = Broadcast.shared
@@ -173,9 +180,12 @@ private final class ProductionPipe {
     func finishWrites() { audio.queue.sync {} }
     func stop() {
         guard running else {return}
+        discovery?.stop();discovery = nil
+        Suite.shared.disconnected([])
+        graphics.reset()
         if output.relay.active {output.relay.stop()}
         relayID = "";worker = [:]
-        desk.setTaps([:]); audio.stop(); wav = false
+        desk.setTaps([:]); audio.stop(); wav = false; wavStart = nil
         timer?.invalidate();timer = nil
         let job = process; process = nil
         if job?.isRunning == true { job?.terminate() }
@@ -194,11 +204,18 @@ private final class ProductionPipe {
             taps["monitor"] = monitor
             desk.setTaps(taps)
         } else {desk.setTaps(["monitor":monitor]);audio.stop()}
+        wavStart = on ? Date() : nil
         wav = on
     }
     private func receive(_ d:YMap) {
         if d["used"] as? String == code {code = ""}
-        if let value = d["url"] as? String {url = value; fingerprint = d.str("fingerprint");certificate = d.str("cert")}
+        if let value = d["url"] as? String {url = value; fingerprint = d.str("fingerprint");certificate = d.str("cert")
+            if !testing,let ip = URL(string:value)?.host,ip != "127.0.0.1" {
+                let service = NetService(domain:"local.",type:"_machari._tcp.",name:Host.current().localizedName ?? "Machari Broadcast",port:8765)
+                service.setTXTRecord(NetService.data(fromTXTRecord:["ip":Data(ip.utf8)]))
+                discovery = service;service.publish()
+            }
+        }
         if let value = d["code"] as? String {code = value;until = Date().addingTimeInterval(300)}
         if let error = d["error"] as? String {message = error}
         if let roster = d["users"] as? [YMap] {
@@ -206,8 +223,10 @@ private final class ProductionPipe {
             if output.relay.active && (worker.str("id") != relayID || worker["online"] as? Bool != true || worker["program"] as? Bool != true) {
                 output.relay.stop();relayID = ""
             }
+            Suite.shared.disconnected(Set(roster.filter{$0["online"] as? Bool == true && $0["text"] as? Bool == true}.map{$0.str("id")}))
             users = roster; recent = d["events"] as? [YMap] ?? []
             let bytes = (d["bytes"] as? Double ?? 0)*8/1e6,free = (d["free"] as? Double ?? 0)/1e9
+            freeGB = free; networkMbps = bytes
             stats = String(format:"%.2f Mbit/s sortants · %.1f Go libres",bytes,free)+" · "+perf
             if free < 5 {message = "Stockage faible"}
         }
@@ -225,6 +244,9 @@ private final class ProductionPipe {
         let conflict = InputError("État modifié ou commande indisponible")
 
         switch op {
+        case "textCue","runCue","readyCue":
+            guard Suite.shared.command(d) else {throw conflict}
+            if op=="textCue",d.str("task")=="send"{Suite.shared.remoteOwner = d.str("operatorID")}
         case "scene":
             guard !bus.fading,d.str("before")==bus.preview?.id.uuidString ?? "",let n = d["layout"] as? Int,
                   n >= 0,n<Composition.layouts.count-1,let ids = d["sources"] as? [String],ids.count<=4 else {throw conflict}
@@ -239,12 +261,12 @@ private final class ProductionPipe {
         case "preview":
             guard !bus.fading,d.str("before")==bus.preview?.id.uuidString ?? "",let src = sources.first(where:{$0.id.uuidString==id}) else {throw conflict}
             bus.preview = src
-        case "take":
+        case "take","rehearse":
             guard !bus.fading,bus.rehearsal == nil,id == bus.preview?.id.uuidString ?? "",d.str("before")==bus.live?.id.uuidString ?? "",
                   let style = TakeStyle(rawValue:d.str("style")),let duration = d["duration"] as? Double,(0.1...10).contains(duration),
                   style == .black || (bus.preview != nil && bus.preview?.id != bus.live?.id) else {throw conflict}
             var effect = bus.fx;effect.style = style;effect.duration = duration
-            bus.begin(effect)
+            bus.begin(effect,test:op=="rehearse")
         case "nudge":
             guard let camera = Booth.shared.ptz.cameras.first(where:{$0.id.uuidString==id}),
                   let dir = d["value"] as? Int,(0...5).contains(dir) else {throw conflict}
@@ -288,21 +310,29 @@ private final class ProductionPipe {
             default: throw conflict
             }
             desk.tracks[i] = t
-        case "title","pretitle","clear","extend":
+        case "clear","extend","restart":
             guard let i = d["slot"] as? Int,art.onAir.indices.contains(i),d.str("before")==slot(i) else {throw conflict}
-            if op=="clear" {art.clear(i);return}
-            if op=="extend" {guard art.deadlines[i] != nil else {throw conflict};art.extend(i,seconds:10);return}
-            guard var g = (art.titles + art.slots.compactMap{$0}).first(where:{$0.id.uuidString==id}) else {throw conflict}
-            g.title = String(d.str("text").prefix(220));g.subtitle = String(d.str("subtitle").prefix(220))
-            g.duration = max(0,min(86400,d["duration"] as? Double ?? 0))
-            if op=="pretitle" {
-                if let p = art.preview,p.id == g.id,(p.title != g.title || p.subtitle != g.subtitle) {art.preview = nil}
-                art.previewToggle(g)
-            } else {art.show(i,g)}
+            if op=="clear" {
+                if art.pending[i] != nil {art.cancelPending(i)} else {art.clear(i)}
+            } else {
+                guard let g = art.onAir[i],art.deadlines[i] != nil else {throw conflict}
+                if op=="restart" {art.schedule(i,seconds:g.duration)} else {art.extend(i,seconds:10)}
+            }
+        case "title","pretitle","saveTitle","newTitle","duplicateTitle","deleteTitle","favorite":
+            try graphics.apply(d)
         case "program":
             guard let open = opener else {throw conflict}
             guard let on = d["on"] as? Bool,on != output.record.active else {throw conflict}
             if on {output.startRecord(open); if !output.record.active {throw conflict}} else {output.record.stop()}
+        case "wavSettings":
+            guard !wav,let nextBits = d["bits"] as? Int,[16,24].contains(nextBits),
+                  ["raw","post","both"].contains(d.str("mode")),
+                  let ids = d["ids"] as? [String],!ids.isEmpty,
+                  let before = d["before"] as? [String],before == selectedTracks,
+                  d["previousBits"] as? Int == bits,d.str("previousMode")==mode else {throw conflict}
+            let known = Set(desk.tracks.map(\.id))
+            guard Set(ids).isSubset(of:known) else {throw conflict}
+            bits = nextBits; mode = d.str("mode"); excluded = known.subtracting(ids)
         case "wav":
             guard let on = d["on"] as? Bool else {throw conflict}
             try audioRecord(on)
@@ -318,6 +348,7 @@ private final class ProductionPipe {
          "threshold":Double(t.threshold),"ratio":Double(t.ratio),"gate":Double(t.gate),"ceiling":Double(t.ceiling),"delay":Double(t.delay),
          "mute":t.mute ? 1:0,"solo":t.solo ? 1:0,"mono":t.mono ? 1:0,"cue":t.cue ? 1:0,"afv":t.afv ? 1:0]
     }
+    private var selectedTracks:[String] { desk.tracks.map(\.id).filter{!excluded.contains($0)} }
     private func tick() {
         let samples = monitor.drain().0
         guard users.contains(where:{$0["online"] as? Bool == true && $0.str("kind")=="web"}) else {return}
@@ -348,6 +379,27 @@ private final class ProductionPipe {
             "record":output.record.active,"wav":wav,"stream":output.stream.active,"youtube":yt.phase,"health":yt.health,
             "stats":perf+" · "+output.stream.stats+" · "+output.record.stats+" "+output.record.message,
             "event":yt.current?.id ?? "","visibility":yt.current?.visibility ?? "","effects":TakeStyle.allCases.filter{$0 != .stinger || bus.fx.sting != nil}.map(\.rawValue)]
+        let opt = output.config.recording
+        var capture:YMap = ["bits":bits,"mode":mode,"ids":selectedTracks,
+            "tracks":desk.tracks.map {["id":$0.id,"name":$0.name]},
+            "format":opt.format,"height":opt.height,"fps":opt.fps,"bitrate":opt.bitrate,
+            "codec":opt.hardware ? "VideoToolbox":"x264","relay":output.relay.sending]
+        capture["free"] = freeGB
+        capture["wavSince"] = wavStart?.timeIntervalSince1970
+        state.merge(Suite.shared.remoteState()){_,new in new}
+        state["capture"] = capture
+        state["hostPerformance"] = perf
+        state["network"] = networkMbps
+        state["streamStats"] = output.stream.stats
+        state["recordStats"] = output.record.stats
+        state["recordMessage"] = output.record.message
+        state["dropped"] = output.record.dropped
+        state["sending"] = output.stream.sending
+        state["writing"] = output.record.sending
+        if output.record.active {state["recordSince"] = output.record.since?.timeIntervalSince1970}
+        if output.stream.active {state["streamSince"] = output.stream.since?.timeIntervalSince1970}
+        state["rehearsal"] = bus.rehearsal != nil
+        state["fading"] = bus.fading
         state["layouts"] = Array(Composition.layouts.dropLast())
         state["quality"] = VideoProfile.shared.lastRate
         state["sources"] = sources.map { s -> YMap in
@@ -362,21 +414,34 @@ private final class ProductionPipe {
             return ["id":t.id,"name":t.name,"mix":mixValues(t),"peak":measured,"kind":t.kind,
                     "running":desk.running(t.id),"camera":t.camera != nil]
         }
-        state["titles"] = (art.titles+art.slots.compactMap{$0}).map { g -> YMap in
-            ["id":g.id.uuidString,"name":g.name,"text":g.title,"subtitle":g.subtitle,"duration":g.duration]
+        let tracks = state["tracks"] as? [YMap] ?? []
+        state["masterPeak"] = tracks.first{$0.str("kind")=="main"}?["peak"]
+        if users.contains(where:{$0["graphics"] as? Bool == true && $0["online"] as? Bool == true}) {
+            graphics.snapshot(&state) { images in pipe?.send(["pictures":images]) }
         }
         state["slots"] = art.onAir.indices.map { i -> YMap in
-            ["id":slot(i),"text":art.onAir[i]?.title ?? (art.pending[i] == nil ? "Libre":"En attente"),"left":max(0,Int(art.deadlines[i]?.timeIntervalSinceNow ?? 0))]
+            ["id":slot(i),"pending":art.pending[i] != nil,"text":art.onAir[i]?.title ?? (art.pending[i] == nil ? "Libre":"En attente"),"left":max(0,Int(art.deadlines[i]?.timeIntervalSinceNow ?? 0))]
         }
         var frames = ["program":jpeg(ProgramPicture())]
         if users.contains(where:{$0["preview"] as? Bool == true}) {
-            frames["preview"] = jpeg(ZStack { StudioPicture(source:bus.preview); PreviewGraphic() })
+            if let run = bus.rehearsal { frames["preview"] = jpeg(TransitionPicture(run:run)) }
+            else { frames["preview"] = jpeg(ZStack { StudioPicture(source:bus.preview); PreviewGraphic() }) }
         }
-        pipe?.send(["state":state,"frames":frames],transient:true)
+        var tiles = [String:String]()
+        if users.contains(where:{$0["video"] as? Bool == true && $0["online"] as? Bool == true}) {
+            let inputs = sources
+            for _ in 0..<min(2,inputs.count) {
+                let src = inputs[tileIndex % inputs.count]
+                tileIndex = (tileIndex+1) % inputs.count
+                tiles[src.id.uuidString] = jpeg(StudioPicture(source:src,tile:true),width:160)
+            }
+        }
+        pipe?.send(["state":state,"frames":frames,"tiles":tiles],transient:true)
     }
     #if DEBUG
     func integration(_ dir:URL) {
         testing = true
+        Suite.shared.seedChecks()
         productions = [Production(name:"Validation",folder:dir)]
         art.scenes = [Composition(name:"Plan test",layers:[Graphic(name:"Fond",kind:.box,accent:"#12b6ae")])]
         start("127.0.0.1",open:nil)
@@ -387,7 +452,7 @@ private final class ProductionPipe {
             }
             guard !url.isEmpty else {print("Serveur indisponible",message);exit(1)}
             var invitations = [String]()
-            for role in ["Administrateur","Observateur"] {
+            for role in ["Administrateur","Observateur","Habillage","Réalisateur","Son","Enregistrement","Live Text","Régisseur général"] {
                 code = ""
                 admin("invite",roles:[role])
                 for _ in 0..<50 {
@@ -398,7 +463,7 @@ private final class ProductionPipe {
             }
             let payload:YMap = ["url":url,"codes":invitations,"cert":certificate,"fingerprint":fingerprint]
             try! JSONSerialization.data(withJSONObject:payload).write(to:dir.appendingPathComponent("test.json"),options:.atomic)
-            for _ in 0..<700 {
+            for _ in 0..<1400 {
                 if FileManager.default.fileExists(atPath:dir.appendingPathComponent("finished").path) {break}
                 try? await Task.sleep(nanoseconds:100_000_000)
             }
@@ -418,8 +483,8 @@ private final class ProductionPipe {
         }
     }
     #endif
-    private func jpeg<V:View>(_ view:V)->String {
-        let r = ImageRenderer(content:view.booth().environment(\.exportingProgram,true).frame(width:384,height:216).background(Color.black))
+    private func jpeg<V:View>(_ view:V,width:CGFloat = 384)->String {
+        let r = ImageRenderer(content:view.booth().environment(\.exportingProgram,true).frame(width:width,height:width*9/16).background(Color.black))
         guard let image = r.cgImage else {return ""}
         return NSBitmapImageRep(cgImage:image).representation(using:.jpeg,properties:[.compressionFactor:0.48])?.base64EncodedString() ?? ""
     }

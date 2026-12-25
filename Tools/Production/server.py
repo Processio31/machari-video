@@ -4,12 +4,14 @@ import ipaddress, base64, os, collections
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-roles = {'Administrateur':{'admin','video','audio','graphics','record','youtube','ptz'},
+roles = {'Administrateur':{'admin','video','audio','graphics','record','youtube','ptz','text','run'},
+         'Live Text':{'text'},'Régisseur général':{'run'},
          'Réalisateur':{'video','youtube','ptz'}, 'Habillage':{'graphics'},
          'Son':{'audio'}, 'Enregistrement':{'record'}, 'Observateur':set()}
-actions = {'video':'preview take scene', 'ptz':'preset nudge', 'youtube':'startLive stopLive',
-           'audio':'mix connection', 'graphics':'title clear extend pretitle',
-           'record':'program wav capture', 'admin':'kick assign lock invite'}
+departments={'Réalisation':'video','Son':'audio','Habillage':'graphics','Live Text':'text','Enregistrement':'record'}
+actions = {'text':'textCue','run':'runCue','video':'preview take scene rehearse', 'ptz':'preset nudge', 'youtube':'startLive stopLive',
+           'audio':'mix connection', 'graphics':'title clear extend restart pretitle saveTitle newTitle duplicateTitle deleteTitle favorite',
+           'record':'program wav wavSettings capture', 'admin':'kick assign lock invite'}
 permission = {a:k for k,v in actions.items() for a in v.split()}
 def rights(names):
     if not isinstance(names,list) or not names or any(n not in roles for n in names):
@@ -33,6 +35,10 @@ class Room:
         self.serial=0
         self.config=config
         self.frames={}
+        self.catalog=None
+        self.catalogID=None
+        self.pictures={}
+        self.tiles={}
         self.plan={}
         self.worker=None
         self.traffic=0
@@ -72,7 +78,7 @@ class Room:
         return dict(token=token)
     def roster(self):
         return [dict(id=u['id'],name=u['name'],ip=u['ip'],roles=u['roles'],ms=u['ms'],
-                     online=time.monotonic()-u['last']<8,audio='audio' in rights(u['roles']),preview=bool(rights(u['roles']) & {'graphics','video'}),kind=u['kind']) for u in self.users.values()]
+                     online=time.monotonic()-u['last']<8,text='text' in rights(u['roles']),audio='audio' in rights(u['roles']),video='video' in rights(u['roles']),graphics='graphics' in rights(u['roles']),preview=bool(rights(u['roles']) & {'graphics','video'}),kind=u['kind']) for u in self.users.values()]
     def admin(self,d,who):
         op=d['op']
         if op=='invite':
@@ -102,9 +108,19 @@ class Room:
         return {}
     def parent(self,d):
         with self.cv:
-            if 'state' in d:
+            if 'pictures' in d:
+                self.pictures.update(d['pictures'])
+            elif 'state' in d:
                 self.state=d['state']
                 self.frames=d.get('frames',{})
+                self.tiles=d.get('tiles',{})
+                catalog={k:self.state[k] for k in ('titles','styles','motions','modes','logos') if k in self.state}
+                if catalog!=self.catalog:
+                    self.catalog=catalog
+                    self.catalogID=secrets.token_hex(8)
+                if 'titles' in self.state:
+                    keys={t.get('version') for t in self.state['titles'] if isinstance(t,dict)}
+                    self.pictures={k:v for k,v in self.pictures.items() if k in keys}
                 self.revision+=1
                 self.cv.notify_all()
             elif 'ack' in d:
@@ -139,13 +155,30 @@ class Room:
                 if token not in self.users: raise PermissionError()
                 caps=rights(u['roles'])
                 state=self.state.copy()
-                for key,cap in [('titles','graphics'),('tracks','audio'),('sources','video'),('event','youtube')]:
+                if 'text' not in caps:state.pop('textDesk',None)
+                if 'rundown' in state:
+                    allowed=list(departments) if 'run' in caps else [k for k,v in departments.items() if v in caps]
+                    rows=[]
+                    for row in state['rundown']['rows']:
+                        item=dict(row,instructions={k:v for k,v in row['instructions'].items() if k in allowed})
+                        if 'run' not in caps:item.pop('refs',None)
+                        rows.append(item)
+                    state['rundown']=dict(state['rundown'],rows=rows,departments=allowed)
+                for key,cap in [('capture','record'),('titles','graphics'),('tracks','audio'),('sources','video'),('event','youtube')]:
                     if cap not in caps: state.pop(key,None)
                 frames={k:v for k,v in self.frames.items() if k=='program' or caps & {'graphics','video'}}
+                pictures={}
+                if 'graphics' in caps:
+                    if self.catalogID and d.get('catalogID')==self.catalogID:
+                        for k in self.catalog:state.pop(k,None)
+                    known=set(d.get('seen',[]))
+                    pictures={k:v for k,v in self.pictures.items() if k not in known}
+                else:
+                    for k in ('logos','styles','motions','modes','checking','checkedText'):state.pop(k,None)
                 if 'youtube' not in caps:state.pop('visibility',None)
                 if not caps & {'video','graphics'}:
                     state.pop('previewName',None);state.pop('preview',None)
-                return dict(rev=self.revision,uid=uid,caps=sorted(caps),roles=u['roles'],state=state,
+                return dict(rev=self.revision,catalogID=self.catalogID if 'graphics' in caps else None,pictures=pictures,uid=uid,tiles=self.tiles if 'video' in caps and d.get('images',True) else {},caps=sorted(caps),roles=u['roles'],state=state,
                             users=self.roster() if 'admin' in caps else [],profiles=list(roles) if 'admin' in caps else [],
                             locks=self.locks,events=list(self.events) if caps else [],frames=frames if d.get('images',True) else {},
                             name=self.config['name'],worker=self.workerStatus() if 'record' in caps else dict(on=self.plan.get('on',False)),server=time.time())
@@ -175,6 +208,7 @@ class Room:
             if path!='/cmd': raise ValueError('Requête inconnue')
             op=d['op']
             cap=permission.get(op)
+            if op=='readyCue':cap=departments.get(d.get('department'))
             if cap not in caps: raise PermissionError()
             if cap=='admin':return self.admin(d,who)
             if self.locks.get(cap,uid)!=uid: raise ValueError('Commande verrouillée')
@@ -191,6 +225,7 @@ class Room:
             ticket=secrets.token_hex(8)
             p=dict(name=who,cap=cap,op=op,done=False)
             self.pending[ticket]=p
+            d['operatorID']=uid
             emit(ticket=ticket,command=d,until=time.time()+2)
             if not self.cv.wait_for(lambda:p['done'],timeout=3):
                 self.pending.pop(ticket,None)
@@ -199,7 +234,7 @@ class Room:
             return {}
     def workerStatus(self):
         if not self.worker:return {}
-        return dict(self.worker,online=time.monotonic()-self.worker['last']<8,on=self.plan.get('on',False))
+        return dict(self.worker,ids=self.plan.get('ids',[]),at=self.plan.get('at'),online=time.monotonic()-self.worker['last']<8,on=self.plan.get('on',False))
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'

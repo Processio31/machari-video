@@ -36,7 +36,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSCameraUsageDescription</key><string>Afficher la webcam ou la carte vidéo sélectionnée dans la régie Machari Broadcast.</string>
   <key>NSMicrophoneUsageDescription</key><string>Machari Broadcast utilise les entrées audio que vous connectez au mixeur.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Machari Broadcast controls your ATEM switcher and PTZ cameras and shows NDI and RTSP video from your cameras and network.</string>
-  <key>NSBonjourServices</key><array><string>_ndi._tcp</string><string>_blackmagic._tcp</string><string>_http._tcp</string></array>
+  <key>NSBonjourServices</key><array><string>_machari._tcp</string><string>_ndi._tcp</string><string>_blackmagic._tcp</string><string>_http._tcp</string></array>
 </dict>
 </plist>
 PLIST
@@ -53,7 +53,21 @@ PYTHON
 elif [[ -f "$HOME/Library/Application Support/Machari Broadcast/GoogleDesktop.plist" ]]; then
     install -m 600 "$HOME/Library/Application Support/Machari Broadcast/GoogleDesktop.plist" "$APP/Contents/Resources/GoogleDesktop.plist"
 fi
+cp -R Sources/MachariSuite/Assets "$APP/Contents/Resources/"
 codesign --force --deep --sign - "$APP"
+LIVE="Machari Live Text.app"
+mkdir -p "$LIVE/Contents/MacOS" "$LIVE/Contents/Resources"
+cp "$(dirname "$BIN")/MachariLiveText" "$LIVE/Contents/MacOS/"
+cp -R Sources/MachariSuite/Assets "$LIVE/Contents/Resources/"
+python3 - "$LIVE/Contents/Info.plist" <<'PYTHON'
+import sys,plistlib
+with open(sys.argv[1],"wb") as target:
+    plistlib.dump(dict(CFBundleName="Machari Live Text",CFBundleDisplayName="Machari Live Text",
+                      CFBundleIdentifier="com.machari.live-text",CFBundleExecutable="MachariLiveText",
+                      CFBundlePackageType="APPL",CFBundleShortVersionString="1.0",CFBundleVersion="1",
+                      NSBonjourServices=["_machari._tcp"],NSLocalNetworkUsageDescription="Découvrir les régies Machari sur ce réseau.",LSMinimumSystemVersion="14.0",NSHighResolutionCapable=True),target)
+PYTHON
+codesign --force --deep --sign - "$LIVE"
 # Tell Finder and the Dock the bundle changed, so they drop the icon they remembered.
 touch "$APP"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP" 2>/dev/null || true

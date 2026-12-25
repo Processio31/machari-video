@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import CoreImage
 import Metal
@@ -10,13 +11,14 @@ import CoreVideo
     private let context = MTLCreateSystemDefaultDevice().map {
         CIContext(mtlDevice:$0,options:[.cacheIntermediates:false,.workingColorSpace:CGColorSpaceCreateDeviceRGB()])
     }
+    private var cachedText:(UUID,CIImage)?
     private(set) var rendered = 0
     var available:Bool {context != nil}
     func composite(into buffer:CVPixelBuffer) -> Bool {
         guard let context else {return false}
         let bus = StudioBus.shared, art = Artwork.shared
         let graphics = art.onAir.contains(where:{$0 != nil}) || !art.retiring.isEmpty
-        guard graphics || bus.run != nil else {return false}
+        guard graphics || Suite.shared.active || bus.run != nil else {cachedText = nil;return false}
         let w = CGFloat(CVPixelBufferGetWidth(buffer)),h = CGFloat(CVPixelBufferGetHeight(buffer))
         let bounds = CGRect(x:0,y:0,width:w,height:h)
         func texture<V:View>(_ source:V)->CIImage? {
@@ -53,6 +55,16 @@ import CoreVideo
             guard let overlay = texture(OnAirGraphics()) else {return false}
             result = overlay.composited(over:result)
         }
+        if Suite.shared.active {
+            let id = Suite.shared.staticProgramID
+            if let cachedText,cachedText.0==id,cachedText.1.extent.size==bounds.size {
+                result = cachedText.1.composited(over:result)
+            } else {
+                guard let text = texture(TextOutput().composite(Date())) else {return false}
+                cachedText = id.map{($0,text)}
+                result = text.composited(over:result)
+            }
+        } else {cachedText = nil}
         let target = CIRenderDestination(pixelBuffer:buffer)
         target.colorSpace = CGColorSpaceCreateDeviceRGB()
         do {

@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import CueATEM
 
@@ -43,6 +44,7 @@ final class Shelf: ObservableObject {
 }
 
 struct SourceShelf: View {
+    @ObservedObject var suite = Suite.shared
     @EnvironmentObject var ptz: PTZController
     @EnvironmentObject var booth: Booth
     @ObservedObject var bus = StudioBus.shared
@@ -51,6 +53,7 @@ struct SourceShelf: View {
     @AppStorage("shelf.width") private var width = 193.0
     @AppStorage("shelf.list") private var list = false
     @AppStorage("shelf.kind") private var filter = 0
+    @State private var editing:InputSpec?
     @State private var rename: ShelfEntry?
     @State private var title = ""
     @State private var enlarged: StudioInput?
@@ -60,12 +63,11 @@ struct SourceShelf: View {
     var body: some View {
         let sources = inputs
         let entries = shelf.layout.entries.filter { e in
-            filter == 0 || (filter == 1 ? ptz.cameras.contains { $0.id == e.source } : bus.clips.contains { $0.id == e.source })
+            suite.accepts(e.source.uuidString) && (filter == 0 || (filter == 1 ? ptz.cameras.contains { $0.id == e.source } : bus.clips.contains { $0.id == e.source }))
         }
         return VStack(spacing:8) {
-            HStack(spacing:8) {
-                Button { filter = 0; shelf.adding = true } label: { Label("Ajouter une source",systemImage:"plus") }
-                    .buttonStyle(.borderedProminent).tint(.blue)
+            ScrollView(.horizontal,showsIndicators:false) { HStack(spacing:8) {
+                SourceAction(title:"+ Ajouter une source", prominent:true) { filter = 0; shelf.adding = true }
                 Picker("Filtre",selection:$filter) {
                     Text("Tout").tag(0); Text("PTZ").tag(1); Text("Médias").tag(2)
                 }.labelsHidden().pickerStyle(.segmented).frame(width:178)
@@ -74,7 +76,7 @@ struct SourceShelf: View {
                 Slider(value:$width,in:115...460,step:5).frame(minWidth:65,maxWidth:155).help("Taille des aperçus")
                 Button { list.toggle() } label: { Image(systemName:list ? "square.grid.2x2" : "list.bullet") }
                     .help(list ? "Grille" : "Liste")
-            }
+            } }.fixedSize(horizontal:false,vertical:true)
             if entries.isEmpty {
                 ContentUnavailableView("Aucune source",systemImage:"video.badge.plus",description:Text("Choisis un périphérique, un flux ou un fichier."))
             } else {
@@ -94,6 +96,7 @@ struct SourceShelf: View {
             next.reconcile(ids)
             shelf.layout = next
         }
+        .sheet(item:$editing) { AddInput(existing:$0) }
         .sheet(isPresented:$shelf.adding) { AddInput() }
         .sheet(item:$enlarged) { input in
             VStack {
@@ -148,6 +151,7 @@ struct SourceShelf: View {
         }
         if case .camera = src { Button("Configurer les PTZ") { booth.show(.setup) } }
         if case .feed(let spec) = src, spec.needsStart {
+            Button("Modifier la source…") { editing = spec }.disabled(live || bus.fading)
             FeedSwitch(spec:spec)
         }
         if shelf.layout.entries.filter({ $0.source == src.id }).count > 1 {

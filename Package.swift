@@ -5,6 +5,7 @@ let package = Package(
     name: "CueVideo",
     platforms: [.macOS(.v14)],
     products: [
+        .executable(name:"MachariLiveText", targets:["LiveTextApp"]),
         .executable(name: "CueVideo", targets: ["CueVideo"]),
         // The MCP server Claude uses to control CueVideo (ships inside CueVideo.app).
         .executable(name: "cuevideo-mcp", targets: ["CueVideoMCP"]),
@@ -16,13 +17,16 @@ let package = Package(
         .package(url: "https://github.com/Churchfront/churchfront-kit.git", from: "0.2.1"),
     ],
     targets: [
+        .target(name:"MachariSuite",resources:[.copy("Assets")]),
+        .executableTarget(name:"LiveTextApp",dependencies:["MachariSuite"]),
+        .testTarget(name:"MachariSuiteTests",dependencies:["MachariSuite"]),
         .target(name: "CueATEM", path: "Sources/CueATEM"),
         // NDI in by loading the runtime at run time (no SDK needed to build).
         .target(name: "NDIBridge", path: "Sources/NDIBridge"),
         .executableTarget(name: "CueVideoMCP", path: "Sources/CueVideoMCP"),
         .executableTarget(
             name: "CueVideo",
-            dependencies: ["CueATEM", "NDIBridge", .product(name: "CueDesign", package: "churchfront-kit")],
+            dependencies: ["MachariSuite", "CueATEM", "NDIBridge", .product(name: "CueDesign", package: "churchfront-kit")],
             path: "Sources/CueVideo"
         ),
         // Runs the camera code against pretend cameras on this Mac: swift test

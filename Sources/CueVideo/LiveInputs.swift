@@ -9,7 +9,7 @@ enum InputKind: String,Codable,CaseIterable {
     case display = "Écran", window = "Fenêtre / présentation", web = "Navigateur web"
     case still = "Image", movie = "Vidéo", audio = "Fichier audio", text = "Texte", color = "Couleur unie"
 }
-struct InputSpec: Codable, Identifiable {
+struct InputSpec: Codable, Equatable, Identifiable {
     var id = UUID()
     var name = ""
     var kind = InputKind.device
@@ -40,24 +40,49 @@ final class FramePort: NSObject,ObservableObject,AVCaptureVideoDataOutputSampleB
     var process: Process?
     var retry: DispatchWorkItem?
     var token = UUID()
-    func ingest(_ sample: CMSampleBuffer) {
+    static func frameInterval(_ fps:Int, minimum:CMTime, maximum:CMTime) -> CMTime {
+        // Preserve the exact rational bounds for fixed-rate 29.97/59.94 devices.
+        min(max(CMTime(value:1, timescale:CMTimeScale(fps)), minimum), maximum)
+    }
+    func ingest(_ sample: CMSampleBuffer, from origin:AnyObject) {
         guard let buffer = sample.imageBuffer,gate.wait(timeout:.now()) == .success else { return }
         let image = RTSPFeed.image(buffer)
         DispatchQueue.main.async {
             defer { self.gate.signal() }
-            if self.started,let image { self.frame = image; self.fault = nil }
+            if self.started, (self.session?.outputs.contains { $0 === origin } == true || self.stream === origin),let image { self.frame = image; self.fault = nil }
         }
     }
     func captureOutput(_ output: AVCaptureOutput,didOutput sampleBuffer: CMSampleBuffer,from connection:AVCaptureConnection) {
-        ingest(sampleBuffer)
+        ingest(sampleBuffer, from:output)
     }
     func stream(_ stream: SCStream,didOutputSampleBuffer sampleBuffer: CMSampleBuffer,of type: SCStreamOutputType) {
-        if type == .screen { ingest(sampleBuffer) }
+        if type == .screen { ingest(sampleBuffer, from:stream) }
     }
     func stream(_ stream: SCStream,didStopWithError error:Error) {
         DispatchQueue.main.async { if self.stream === stream { self.fault = error.localizedDescription; self.stop() } }
     }
+    private var captureObservers: [NSObjectProtocol] = []
+
+    func observeCamera(_ capture: AVCaptureSession, device: AVCaptureDevice, source:UUID) {
+        let center = NotificationCenter.default
+        for (name, object, reason) in [
+            (AVCaptureSession.runtimeErrorNotification, capture as NSObject, "Erreur de capture vidéo"),
+            (AVCaptureDevice.wasDisconnectedNotification, device as NSObject, "Caméra déconnectée")
+        ] {
+            captureObservers.append(center.addObserver(forName:name, object:object, queue:.main) {
+                [weak self, weak capture] note in
+                guard let self, let capture, self.session === capture else { return }
+                let message = (note.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
+                self.stop()
+                AudioDesk.shared.stop(source.uuidString)
+                self.fault = message ?? reason
+            })
+        }
+    }
+
     func stop() {
+        captureObservers.forEach { NotificationCenter.default.removeObserver($0) }
+        captureObservers.removeAll()
         started = false
         token = UUID()
         retry?.cancel()
@@ -75,7 +100,7 @@ final class FramePort: NSObject,ObservableObject,AVCaptureVideoDataOutputSampleB
             switch spec.kind {
             case .device:
                 guard await AVCaptureDevice.requestAccess(for:.video), token == generation else { throw InputError("Accès caméra refusé ou annulé") }
-                guard let device = AVCaptureDevice(uniqueID:spec.address),device.formats.indices.contains(spec.format) else { throw InputError("Périphérique ou format indisponible") }
+                guard let device = AVCaptureDevice(uniqueID:spec.address),device.isConnected, spec.fps > 0, spec.fps <= 1000 else { throw InputError("Périphérique ou format indisponible") }
                 let session = AVCaptureSession(), input = try AVCaptureDeviceInput(device: device)
                 let output = AVCaptureVideoDataOutput()
                 output.alwaysDiscardsLateVideoFrames = true
@@ -85,15 +110,19 @@ final class FramePort: NSObject,ObservableObject,AVCaptureVideoDataOutputSampleB
                 session.addInput(input)
                 guard session.canAddOutput(output) else { throw InputError("Format indisponible") }
                 session.addOutput(output)
-                let format = device.formats[spec.format]
+                let formats = device.formats
+                guard formats.indices.contains(spec.format) else { throw InputError("Format caméra indisponible") }
+                let format = formats[spec.format]
                 guard let rate = format.videoSupportedFrameRateRanges.first(where:{ $0.minFrameRate <= Double(spec.fps)+0.1 && $0.maxFrameRate >= Double(spec.fps)-0.1 }) else { throw InputError("Cadence non prise en charge") }
                 try device.lockForConfiguration()
+                defer { device.unlockForConfiguration() }
+                guard device.isConnected, device.formats.contains(format) else { throw InputError("Caméra déconnectée") }
                 device.activeFormat = format
-                let interval = CMTime(seconds:1/min(rate.maxFrameRate,max(rate.minFrameRate,Double(spec.fps))),preferredTimescale:600000)
+                let interval = Self.frameInterval(spec.fps, minimum:rate.minFrameDuration, maximum:rate.maxFrameDuration)
                 device.activeVideoMinFrameDuration = interval
                 device.activeVideoMaxFrameDuration = interval
-                device.unlockForConfiguration()
                 self.session = session
+                observeCamera(session, device:device, source:spec.id)
                 queue.async { session.startRunning() }
             case .window,.display:
                 let content = try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
@@ -174,6 +203,7 @@ final class InputHub {
         let p = FramePort(); ports[id] = p; return p
     }
     func stop(_ id: UUID) { ports[id]?.stop(); AudioDesk.shared.stop(id.uuidString) }
+    func discardTrial(_ id:UUID) { ports.removeValue(forKey:id)?.stop() }
     func reset() { ports.values.forEach { $0.stop() }; ports.removeAll() }
     @MainActor func start(_ spec:InputSpec) async {
         let p = port(spec.id)

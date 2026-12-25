@@ -1,3 +1,4 @@
+import MachariSuite
 #if DEBUG
 import AppKit
 import SwiftUI
@@ -111,7 +112,114 @@ enum StudioChecks {
         }
         print("OK WAV · quatre pistes 24 bits, niveaux et longueurs")
     }
-    static func run() {
+    @MainActor static func checkMainPages() {
+        let booth = Booth.shared
+        let window = NSWindow(contentRect:NSRect(x:0,y:0,width:1280,height:800),styleMask:[.titled,.resizable],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed = false
+        let root = NSHostingView(rootView:ContentView().booth().preferredColorScheme(.dark))
+        root.sizingOptions = []
+        window.contentView = root
+        window.makeKeyAndOrderFront(nil)
+        let program = StudioBus.shared.live?.id
+        for page in [AppView.operate,.liveText,.schedule,.production,.operate] {
+            booth.view = page
+            RunLoop.main.run(until:Date().addingTimeInterval(0.25))
+            precondition((StudioWorkspace.shared.guide?.window === window) == (page == .operate))
+            precondition(StudioBus.shared.live?.id == program)
+        }
+        window.close()
+        print("OK navigation intégrée Live Text, programmes, production et retour Studio")
+    }
+
+    @MainActor static func run() {
+        for preset in StudioPreset.allCases {
+            var layout = StudioLayout(root:preset.layout)
+            for key in Module.movable {
+                for edge in DockEdge.allCases {
+                    layout.place(key,at:key == .sources ? .mixer:.sources,edge:edge)
+                    precondition(Set(layout.items).count == layout.items.count)
+                }
+            }
+            let copy = try! JSONDecoder().decode(StudioLayout.self,from:JSONEncoder().encode(layout))
+            precondition(copy.items == layout.items && copy.items.count == Module.movable.count)
+            let g = copy.geometry(CGSize(width:1366,height:768))
+            precondition(g.leaves.count == g.bars.count+1)
+        }
+        let old = StudioLayout(root:.split(true,0.5,.group(.preview,.program),.group(.sources,.titles)),
+                               detached:[.effects:FloatingFrame(rect:.zero,display:"old")])
+        let migrated = old.lowerOnly
+        precondition(migrated.items == [.sources,.titles])
+        let size = CGSize(width:900,height:400)
+        for point in [CGPoint(x:2,y:200),CGPoint(x:898,y:200),CGPoint(x:450,y:2),CGPoint(x:450,y:398),CGPoint(x:450,y:200)] {
+            let (next,rect) = migrated.docking(.mixer,at:point,size:size)!
+            precondition(next.geometry(size).leaves.first(where:{$0.active == .mixer})?.frame == rect)
+            precondition(next.items.count == 3 && next.docking(.preview,at:point,size:size) == nil)
+        }
+        let workspace = StudioWorkspace()
+        workspace.checkWindow()
+        let ntsc = CMTime(value:1001,timescale:30000)
+        precondition(FramePort.frameInterval(30,minimum:ntsc,maximum:ntsc) == ntsc)
+        precondition(FramePort.frameInterval(25,minimum:ntsc,maximum:CMTime(value:1,timescale:15)) == CMTime(value:1,timescale:25))
+        let target = SourceAction.Target()
+        let button = NSButton(title:"Ajouter",target:target,action:#selector(SourceAction.Target.click(_:)))
+        var clicks = 0
+        target.performAction = { clicks += 1 }
+        button.performClick(nil)
+        button.isEnabled = false
+        button.performClick(nil)
+        precondition(clicks == 1)
+        if let device = AVCaptureDevice.default(for:.video) {
+            let port = FramePort(), capture = AVCaptureSession()
+            port.session = capture
+            port.started = true
+            port.observeCamera(capture, device:device, source:UUID())
+            NotificationCenter.default.post(name:AVCaptureDevice.wasDisconnectedNotification,object:device)
+            precondition(!port.started && port.session == nil && port.fault != nil)
+            port.fault = nil
+            NotificationCenter.default.post(name:AVCaptureSession.runtimeErrorNotification,object:capture)
+            precondition(port.fault == nil)
+            print("OK notification de déconnexion et nettoyage des observateurs")
+        }
+        print("OK commandes AppKit et cadence caméra")
+        StudioWorkspace.shared.checkCanvas()
+        checkMainPages()
+        print("OK ancrage · profils Suite et fenêtre native")
+        let suite = Suite.shared
+        precondition(suite.command(["op":"textCue","task":"send","version":suite.revision]))
+        RunLoop.main.run(until:Date().addingTimeInterval(0.55))
+        let renderer = ProgramRender(width:1280,height:720)
+        func pixels()->Int {
+            let frame = renderer.render()!
+            CVPixelBufferLockBaseAddress(frame,.readOnly)
+            defer {CVPixelBufferUnlockBaseAddress(frame,.readOnly)}
+            let bytes = CVPixelBufferGetBaseAddress(frame)!.assumingMemoryBound(to:UInt8.self)
+            let stride = CVPixelBufferGetBytesPerRow(frame)
+            var count = 0
+            for y in 0..<720 {for x in 0..<1280 where bytes[stride*y+4*x+1]>128 {count += 1}}
+            return count
+        }
+        let count = pixels()
+        precondition(count>100 && pixels()==count,"Texte absent du Program")
+        if let value = ProcessInfo.processInfo.environment["MACHARI_SOAK"],let seconds = Double(value) {
+            let start = ProcessInfo.processInfo.systemUptime
+            var frames = 0,over = 0,peak = 0.0
+            while ProcessInfo.processInfo.systemUptime-start<seconds {
+                let t = ProcessInfo.processInfo.systemUptime
+                if frames%125==0 {precondition(suite.command(["op":"textCue","task":"send","version":suite.revision]))}
+                autoreleasepool {precondition(renderer.render() != nil)}
+                let duration = ProcessInfo.processInfo.systemUptime-t
+                peak = max(peak,duration)
+                if duration>0.04 {over += 1}
+                frames += 1
+                if duration<0.04 {RunLoop.main.run(until:Date().addingTimeInterval(0.04-duration))}
+                if frames%500==0 {print("ENDURANCE",frames,over,peak)}
+            }
+            print("ENDURANCE FIN",frames,over,peak)
+        }
+        suite.remove()
+        RunLoop.main.run(until:Date().addingTimeInterval(0.55))
+        precondition(pixels()<count)
+        print("OK Program · incrustation et retrait Live Text sur pixels 720p",count)
         try! productionWAV()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         let bus = StudioBus()
@@ -194,6 +302,27 @@ enum StudioChecks {
         print("OK Chroma + Luma")
         let project = StudioProject.snapshot()
         try! project.validate()
+        do {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true)
+            defer {try? FileManager.default.removeItem(at:root)}
+            let asset = root.appendingPathComponent("Fond été.png")
+            let bytes = NSBitmapImageRep(cgImage:img).representation(using:.png,properties:[:])!
+            try bytes.write(to:asset)
+            var pack = project
+            pack.media = [.init(id:UUID(),url:asset)]
+            pack.transitions.mask = asset
+            pack.suite = try suite.archive()
+            let folder = root.appendingPathComponent("source")
+            let moved = root.appendingPathComponent("destination")
+            try pack.pack(at:folder)
+            try FileManager.default.moveItem(at:folder,to:moved)
+            var portable = try JSONDecoder().decode(StudioProject.self,from:Data(contentsOf:moved.appendingPathComponent("Machari.json")))
+            try portable.resolve(in:moved)
+            let result = try Data(contentsOf:portable.media[0].url)
+            precondition(result==bytes && portable.media[0].url==portable.transitions.mask && portable.media[0].url != asset)
+            print("OK événement transféré avec un média partagé et les bibliothèques")
+        } catch {fatalError(error.localizedDescription)}
         let data = try! JSONEncoder().encode(project)
         var again = try! JSONDecoder().decode(StudioProject.self, from: data)
         try! again.validate()

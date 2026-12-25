@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import CueATEM
 
@@ -9,9 +10,15 @@ struct ContentView: View {
     var body: some View {
         VStack(spacing: 0) {
             TopBar()
-            if booth.macStudio && booth.view == .operate { BroadcastBar() }
+
             Rectangle().fill(T.line).frame(height: 1)
-            if booth.view == .engineer {
+            if booth.view == .liveText {
+                LiveTextPanel().frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            } else if booth.view == .schedule {
+                RundownPanel().frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            } else if booth.view == .production {
+                ProductionPanel().frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.top)
+            } else if booth.view == .engineer {
                 // Reachable before the switcher is found too: Setup is where its address goes.
                 EngineerView()
                     .overlay(alignment: .top) { VStack(spacing: 0) { LinkBanner(); ConfigBanner() } }
@@ -48,22 +55,51 @@ struct ContentView: View {
 /// of what's on air and of the pinned screens, and recording and streaming.
 struct TopBar: View {
     static let height: CGFloat = 68
+    @State private var expanded = false
     @EnvironmentObject var booth: Booth
     @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var ptz: PTZController
 
     var body: some View {
+        VStack(spacing:0) {
         HStack(spacing: T.s3) {
-            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 26, height: 26).padding(.leading, 68)
+            HStack(spacing:7) {
+                Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:32,height:32)
+                VStack(alignment:.leading,spacing:0) {
+                    Text("Machari").font(.system(size:15,weight:.bold))
+                    Text("Broadcast").font(.system(size:11,weight:.medium)).foregroundStyle(T.inkMuted)
+                }
+            }.fixedSize().padding(.leading,68)
                 .help("Machari Broadcast")
-            PageTabs()
+            PageTabs(expanded:$expanded)
             if booth.view == .operate {
                 Picker("Régie", selection: $booth.macStudio) {
                     Text("Mac").tag(true)
                     Text("ATEM").tag(false)
                 }.labelsHidden().pickerStyle(.segmented).frame(width: 116)
             }
-            if !booth.macStudio || booth.view != .operate { LinkPill() }
+            Spacer(minLength:0)
+        }.padding(.horizontal,T.s3).frame(height:TopBar.height)
+        if expanded {
+            HStack(spacing:20) {
+                Spacer()
+                ForEach(EngineerSection.allCases.filter{$0 != .status}) { item in
+                    Button {
+                        expanded = false
+                        booth.show(item)
+                    } label: {
+                        Label(item.title,systemImage:item.icon).font(.system(size:12,weight:.semibold))
+                            .foregroundStyle(booth.view == .engineer && booth.section == item ? T.accent:T.ink)
+                            .padding(.vertical,9).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }.padding(.horizontal,20).background(T.bg)
+                .transition(.move(edge:.top).combined(with:.opacity))
+        }
+        let technical = !booth.macStudio || booth.view != .operate
+        if !booth.view.dedicated, technical || ptz.cameras.contains(where:{(!$0.host.isEmpty && !ptz.online.contains($0.id)) || (ptz.online.contains($0.id) && !ptz.hasControl($0))}) {
+        HStack(spacing:T.s3) {
+            if technical {LinkPill()}
             let down = ptz.cameras.filter { !$0.host.isEmpty && !ptz.online.contains($0.id) }
             let waiting = ptz.cameras.filter { ptz.online.contains($0.id) && !ptz.hasControl($0) }
             let problem = (down.isEmpty ? [] : ["\(down.map(\.name).joined(separator: ", ")) not answering"])
@@ -88,7 +124,10 @@ struct TopBar: View {
             } }
         }
         .padding(.horizontal, T.s3)
-        .frame(height: TopBar.height)
+        .frame(height:technical ? 64:22)
+        }
+        }
+        .onChange(of:booth.view){_,_ in expanded = false}
         .background(T.toolbar)
     }
 }
@@ -96,17 +135,29 @@ struct TopBar: View {
 /// Operate, then the other pages. Space, Return and the number keys only cut and fade on Operate.
 struct PageTabs: View {
     @EnvironmentObject var booth: Booth
+    @Binding var expanded:Bool
 
     var body: some View {
-        // Tabs in the CueScreens manner: caps labels, the one you're on in accent with a line under it.
-        HStack(spacing: T.s4) {
-            tab("Studio", "slider.horizontal.3", "The booth screen: pick, frame, take (⌘1)", on: booth.view == .operate) { booth.view = .operate }
-            ForEach(EngineerSection.allCases) { s in
-                tab(s.title, s.icon, s.note + ". Space, Return and the number keys do nothing here, so they can't cut or fade.",
-                    on: booth.view == .engineer && booth.section == s) { booth.show(s) }
+        HStack(spacing:12) {
+            tab("Studio","slider.horizontal.3","Retour au studio (⌘1)",on:booth.view == .operate) {
+                booth.view = .operate
             }
-        }
-        .fixedSize()
+            tab(Module.text.title,"text.quote","Afficher Live Text",on:booth.view == .liveText) {
+                booth.view = .liveText
+            }
+            tab(Module.rundown.title,"list.number","Gérer les programmes",on:booth.view == .schedule) {
+                booth.view = .schedule
+            }
+            tab("Production","person.2","Gérer les productions, les invitations et les postes",on:booth.view == .production) {
+                booth.view = .production
+            }
+            tab("Statut",EngineerSection.status.icon,"Connexions et journal",on:booth.view == .engineer && booth.section == .status) {
+                booth.show(.status)
+            }
+            tab("Autres",expanded ? "chevron.up":"chevron.down","Afficher les outils techniques",on:expanded || (booth.view == .engineer && booth.section != .status)) {
+                withAnimation(.easeInOut(duration:0.16)) {expanded.toggle()}
+            }
+        }.fixedSize()
     }
 
     private func tab(_ title: String, _ icon: String, _ help: String, on: Bool, _ go: @escaping () -> Void) -> some View {

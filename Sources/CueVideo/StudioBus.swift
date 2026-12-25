@@ -1,3 +1,4 @@
+import MachariSuite
 import SwiftUI
 import AVFoundation
 import UniformTypeIdentifiers
@@ -283,12 +284,14 @@ struct StudioPicture: View {
 }
 
 struct ProgramPicture: View {
+    @Environment(\.exportingProgram) var exporting
     @ObservedObject var bus = StudioBus.shared
     var body: some View {
         ZStack {
             if let run = bus.run { TransitionPicture(run: run) }
             else { StudioPicture(source: bus.live) }
             OnAirGraphics()
+            if exporting {TextOutput().composite(Date())} else {TextOutput()}
         }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.black)
     }
 }

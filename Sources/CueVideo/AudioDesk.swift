@@ -352,11 +352,11 @@ struct MixerRack: View {
                             Text("Utilise un casque distinct du Master. ♫ écoute avant Mute et Solo.").font(.caption)
                         }.padding().frame(width: 360)
                     }
-                Button { expanded.toggle() } label: { Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") }
+                Button { expanded.toggle() } label: { Image(systemName: expanded ? "rectangle.grid.1x2" : "rectangle.grid.2x1") }.help("Changer l’orientation du mixeur")
             }
             if let warning = desk.warning { Text(warning).font(.caption).foregroundStyle(.orange).onTapGesture { desk.warning = nil } }
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 5) {
+                (expanded ? AnyLayout(VStackLayout(spacing:5)) : AnyLayout(HStackLayout(alignment:.top,spacing:5))) {
                     ForEach($desk.tracks) { $track in MeterStrip(track: $track, lane: desk.lane(track.id)) }
                 }
             }

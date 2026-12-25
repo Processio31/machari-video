@@ -5,7 +5,8 @@ import CueATEM
 /// shots, camera control and the take buttons below), or one of the other pages. Cut, fade
 /// and the camera keys only work on Operate.
 enum AppView: String {
-    case operate, engineer
+    case operate, engineer, liveText, schedule, production
+    var dedicated:Bool { self == .liveText || self == .schedule || self == .production }
 }
 
 /// The pages after Operate, as tabs in the top bar.

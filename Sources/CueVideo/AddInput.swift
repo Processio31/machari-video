@@ -1,3 +1,4 @@
+import CueATEM
 import SwiftUI
 import ScreenCaptureKit
 import AVFoundation
@@ -6,7 +7,20 @@ struct AddInput: View {
     @Environment(\.dismiss) var dismiss
     @EnvironmentObject var booth: Booth
     @ObservedObject var ndi = NDIMonitor.shared
-    @State private var draft = InputSpec()
+    let existing:InputSpec?
+    @State private var draft:InputSpec
+    @State private var trial:InputSpec?
+    @EnvironmentObject var ptz:PTZController
+    init(existing:InputSpec? = nil) {
+        self.existing = existing
+        var copy = existing ?? InputSpec()
+        copy.id = UUID()
+        _draft = State(initialValue:copy)
+    }
+    func stopTrial() {
+        if let trial { InputHub.shared.discardTrial(trial.id) }
+        trial = nil
+    }
     @State private var cameras: [AVCaptureDevice] = []
     @State private var mics: [AVCaptureDevice] = []
     @State private var screens: [SCDisplay] = []
@@ -22,40 +36,56 @@ struct AddInput: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:15) {
-            Text("Ajouter une source").font(.title2.bold())
+            Text(existing == nil ? "Ajouter une source":"Modifier la source").font(.title2.bold())
             HStack(alignment:.top,spacing:22) {
                 ScrollView {
                     VStack(alignment:.leading,spacing:4) {
-                        ForEach(InputKind.allCases,id:\.self) { kind in
-                            Button {
+                        ForEach(InputKind.allCases.filter {existing == nil || [.device,.ptz,.rtsp,.rtmp,.srt,.ndi,.display,.window,.web].contains($0)},id:\.self) { kind in
+                            SourceAction(title:kind.rawValue, prominent:kind == draft.kind) {
+                                stopTrial()
                                 draft = InputSpec(kind:kind)
                                 error = ""
                                 if kind == .device { detect() }
                                 if kind == .color { draft.address = "#1C6677" }
                                 if kind == .ndi { ndi.scan() }
-                            } label: {
-                                Text(kind.rawValue).padding(7).frame(maxWidth:.infinity,alignment:.leading)
-                                    .background(kind == draft.kind ? T.accent.opacity(0.25) : .clear,in:RoundedRectangle(cornerRadius:5))
-                            }.buttonStyle(.plain)
+                            }.frame(maxWidth:.infinity)
                         }
                     }
                 }.frame(width:210)
                 Divider()
                 VStack(alignment:.leading,spacing:14) {
                     Text(draft.kind.rawValue).font(.headline)
-                    detail
+                    ScrollView { VStack(alignment:.leading,spacing:9) {
+                        detail
+                        if [.device,.rtsp,.rtmp,.srt,.ndi].contains(draft.kind) {
+                            SourceAction(title:trial == nil ? "Prévisualiser":"Fermer l’aperçu",enabled:trial != nil || ready) {
+                                if trial != nil {stopTrial();return}
+                                var test = draft
+                                test.id = UUID()
+                                test.mic = ""
+                                trial = test
+                            }
+                            if let trial {
+                                InputPicture(trial,tile:true).frame(width:340,height:190).background(.black)
+                                    .task(id:trial.id){if !Task.isCancelled {await InputHub.shared.start(trial)}}
+                            }
+                        }
+                    }}
                     if !error.isEmpty { Text(error).foregroundStyle(.orange).fixedSize(horizontal:false,vertical:true) }
                     Spacer()
                     HStack {
                         Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
                         Spacer()
-                        Button(buttonTitle) { add() }.buttonStyle(.borderedProminent).disabled(!ready)
+                        SourceAction(title:buttonTitle, enabled:ready, prominent:true) { add() }
                     }
                 }.frame(width:385)
             }
-        }.padding(20).frame(height:535).onAppear { detect() }
+        }.padding(20).frame(height:600).onAppear { if draft.kind == .device {detect()} }
+        .onDisappear {stopTrial()}
+        .onChange(of:draft) {_,_ in stopTrial()}
     }
     var buttonTitle:String {
+        if existing != nil {return "Appliquer"}
         switch draft.kind {
         case .audio,.still,.movie:return "Choisir un fichier…"
         case .ptz:return "Configurer les PTZ"
@@ -65,7 +95,8 @@ struct AddInput: View {
     }
     var ready:Bool {
         switch draft.kind {
-        case .ptz,.audio,.still,.movie:return true
+        case .ptz:return existing == nil
+        case .audio,.still,.movie:return true
         case .device:return selected != nil && rates.contains(draft.fps)
         default:return !draft.address.isEmpty && draft.valid
         }
@@ -87,7 +118,11 @@ struct AddInput: View {
                 }
             }
             Picker("Cadence",selection:$draft.fps) { ForEach([25,30,50,60],id:\.self) { Text("\($0) i/s").tag($0) } }
-        case .ptz: Text("Ajoute une caméra et règle le réseau, le protocole de pilotage et son flux dans les réglages PTZ.")
+        case .ptz:
+            ForEach(ptz.cameras,id:\.id) { camera in
+                Button(camera.name) { draft = InputSpec(name:camera.name,kind:.rtsp,address:camera.rtspURL(.main)) }
+            }
+            Text("Ajoute une caméra et règle le réseau, le protocole de pilotage et son flux dans les réglages PTZ.")
         case .ndi:
             if ndi.hasRuntime {
                 Picker("NDI",selection:$draft.address) {
@@ -112,12 +147,13 @@ struct AddInput: View {
             Text("Sélectionner").tag("")
             ForEach(cameras,id:\.uniqueID) { Text($0.localizedName).tag($0.uniqueID) }
         }.onChange(of:draft.address) { _,_ in selectFormat() }
-        Button("Actualiser") { detect() }
+        SourceAction(title:"Actualiser") { detect() }
         if cameras.isEmpty { Text("Aucune webcam ou carte détectée par macOS.").foregroundStyle(.orange) }
         if let d = selected {
             Picker("Format",selection:$draft.format) {
-                ForEach(d.formats.indices,id:\.self) { i in
-                    let desc = d.formats[i].formatDescription
+                let formats = d.formats
+                ForEach(formats.indices,id:\.self) { i in
+                    let desc = formats[i].formatDescription
                     let size = desc.dimensions
                     let code = desc.mediaSubType.rawValue
                     let four = String(bytes:[24,16,8,0].map { UInt8(truncatingIfNeeded:code >> $0) },encoding:.ascii) ?? ""
@@ -144,7 +180,10 @@ struct AddInput: View {
     func detect() {
         cameras = AVCaptureDevice.DiscoverySession(deviceTypes:[.builtInWideAngleCamera,.external,.continuityCamera],mediaType:.video,position:.unspecified).devices
         mics = AVCaptureDevice.DiscoverySession(deviceTypes:[.microphone,.external],mediaType:.audio,position:.unspecified).devices
-        draft.address = cameras.first?.uniqueID ?? ""
+        guard draft.kind == .device else { return }
+        if selected == nil { draft.address = cameras.first?.uniqueID ?? "" }
+        if !mics.contains(where: { $0.uniqueID == draft.mic }) { draft.mic = "" }
+        if let d = selected, d.formats.indices.contains(draft.format), rates.contains(draft.fps),existing?.address == draft.address { return }
         selectFormat()
     }
     @MainActor func enumerate() async {
@@ -156,6 +195,7 @@ struct AddInput: View {
         } catch { self.error = error.localizedDescription }
     }
     func add() {
+        guard ready else { return }
         let bus = StudioBus.shared
         switch draft.kind {
         case .ptz: dismiss(); booth.show(.setup); return
@@ -172,14 +212,63 @@ struct AddInput: View {
         default: break
         }
         if draft.name.isEmpty { draft.name = draft.kind.rawValue }
-        let spec = draft
-        Shelf.shared.layout.feeds.append(spec)
+        stopTrial()
+        var spec = draft
+        let desk = AudioDesk.shared
+        var previous:Strip?
+        if let existing {
+            guard !bus.fading,bus.live?.visible.contains(existing.id) != true,
+                  !Artwork.shared.onAir.contains(where:{$0?.source == existing.id}),
+                  let index = Shelf.shared.layout.feeds.firstIndex(where:{$0.id == existing.id}) else {
+                error = "Source à l’antenne ou indisponible";return
+            }
+            spec.id = existing.id
+            spec.name = existing.name
+            previous = desk.tracks.first{$0.id == existing.id.uuidString}
+            InputHub.shared.stop(existing.id)
+            Shelf.shared.layout.feeds[index] = spec
+            if bus.preview?.id == spec.id { bus.preview = .feed(spec) }
+        } else { Shelf.shared.layout.feeds.append(spec) }
         if [.rtsp,.rtmp,.srt].contains(spec.kind) || !spec.mic.isEmpty {
-            AudioDesk.shared.tracks.append(Strip(id:spec.id.uuidString,name:spec.name,kind:spec.mic.isEmpty ? "network":"mic",
-                address:spec.mic.isEmpty ? spec.address:spec.mic,camera:spec.id,mute:true,afv:true))
-        }
+            var strip = previous ?? Strip(id:spec.id.uuidString,name:spec.name,kind:spec.mic.isEmpty ? "network":"mic",
+                address:spec.mic.isEmpty ? spec.address:spec.mic,camera:spec.id,mute:true,afv:true)
+            strip.kind = spec.mic.isEmpty ? "network":"mic"
+            strip.address = spec.mic.isEmpty ? spec.address:spec.mic
+            if let i = desk.tracks.firstIndex(where:{$0.id == strip.id}) {desk.tracks[i] = strip}
+            else {desk.tracks.append(strip)}
+        } else if previous != nil {desk.detach(spec.id.uuidString)}
         if spec.needsStart { Task { await InputHub.shared.start(spec) } }
         if bus.preview == nil { bus.preview = .feed(spec) }
         dismiss()
+    }
+}
+
+// AppKit target/action keeps source selection independent of SwiftUI button
+// gesture callbacks while a sheet is being presented or dismissed.
+struct SourceAction: NSViewRepresentable {
+    let title: String
+    var enabled = true
+    var prominent = false
+    let action: () -> Void
+
+    @MainActor final class Target: NSObject {
+        var performAction: (() -> Void)?
+        @objc func click(_ sender: NSButton) {
+            guard sender.isEnabled, let action = performAction else { return }
+            action()
+        }
+    }
+
+    func makeCoordinator() -> Target { Target() }
+    func makeNSView(context: Context) -> NSButton {
+        let button = NSButton(title:title,target:context.coordinator,action:#selector(Target.click(_:)))
+        button.bezelStyle = .rounded
+        return button
+    }
+    func updateNSView(_ button: NSButton, context: Context) {
+        context.coordinator.performAction = action
+        button.title = title
+        button.isEnabled = enabled
+        button.bezelColor = prominent ? .systemBlue : nil
     }
 }
